@@ -19,7 +19,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use rustls::crypto::ring::default_provider;
+use rustls::crypto::CryptoProvider;
 use rustls::pki_types::CertificateDer;
 use rustls::{ClientConfig, ServerConfig};
 
@@ -44,6 +44,14 @@ pub fn default_dir() -> Option<std::path::PathBuf> {
     directories::ProjectDirs::from("", "", "geserdesk").map(|d| d.config_dir().to_path_buf())
 }
 
+/// The crypto provider both sides use. rustls deprecates its `ring` one for having no
+/// post-quantum key exchange; the replacement (`aws-lc-rs`) needs a C toolchain, so
+/// moving to it is a decision of its own.
+#[allow(deprecated)]
+fn crypto_provider() -> Arc<CryptoProvider> {
+    Arc::new(rustls::crypto::ring::default_provider())
+}
+
 /// Building a TLS configuration failed.
 #[derive(Debug, thiserror::Error)]
 #[error("TLS configuration: {0}")]
@@ -51,7 +59,7 @@ pub struct ConfigError(#[from] rustls::Error);
 
 /// TLS settings for a server: present `identity`, demand a client certificate.
 pub fn server_config(identity: &Identity) -> Result<Arc<ServerConfig>, ConfigError> {
-    let provider = Arc::new(default_provider());
+    let provider = crypto_provider();
     let cfg = ServerConfig::builder_with_provider(Arc::clone(&provider))
         .with_protocol_versions(&[&rustls::version::TLS13])?
         .with_client_cert_verifier(Arc::new(verify::AnyClient { provider }))
@@ -67,7 +75,7 @@ pub fn client_config(
     identity: &Identity,
     pinned: Option<Fingerprint>,
 ) -> Result<(Arc<ClientConfig>, Observed), ConfigError> {
-    let provider = Arc::new(default_provider());
+    let provider = crypto_provider();
     let observed: Observed = Arc::new(Mutex::new(None));
     let cfg = ClientConfig::builder_with_provider(Arc::clone(&provider))
         .with_protocol_versions(&[&rustls::version::TLS13])?
@@ -194,7 +202,7 @@ mod tests {
         let acceptor = TlsAcceptor::from(server_config(&s).unwrap());
 
         // A client built with no client certificate at all.
-        let provider = Arc::new(default_provider());
+        let provider = crypto_provider();
         let cfg = ClientConfig::builder_with_provider(Arc::clone(&provider))
             .with_protocol_versions(&[&rustls::version::TLS13])
             .unwrap()

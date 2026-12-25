@@ -11,7 +11,6 @@ use geserdesk_app::daemon::{run, DaemonOptions};
 use geserdesk_app::{LogBuffer, Mode, Remote, Status};
 use geserdesk_proto::{Point, Rect};
 use geserdesk_server::{run_server_with, Config};
-use interprocess::local_socket::traits::tokio::Stream as _;
 use tokio::io::{AsyncWriteExt, BufReader};
 use tokio::task::JoinHandle;
 use tokio::time::{sleep, timeout};
@@ -77,7 +76,7 @@ async fn until<T, F: std::future::Future<Output = Option<T>>>(mut probe: impl Fn
 /// Send one raw line and read the answer.
 async fn raw(endpoint: &Endpoint, cmd: Command) -> ToController {
     let stream = endpoint.connect().await.unwrap();
-    let (recv, mut send) = stream.split();
+    let (recv, mut send) = tokio::io::split(stream);
     let mut recv = BufReader::new(recv);
     send.write_all(encode(&Request { id: 1, cmd }).as_bytes())
         .await
@@ -146,7 +145,7 @@ async fn a_controller_of_another_protocol_can_only_read_info_and_shut_down() {
 
     // Over a raw connection: Hello is accepted, then everything but Info/Shutdown is not.
     let stream = endpoint.connect().await.unwrap();
-    let (recv, mut send) = stream.split();
+    let (recv, mut send) = tokio::io::split(stream);
     let mut recv = BufReader::new(recv);
     let say = |id, cmd| encode(&Request { id, cmd });
     send.write_all(

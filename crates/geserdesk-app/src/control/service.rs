@@ -87,8 +87,7 @@ impl Service {
     }
 
     async fn handle(self: Arc<Self>, stream: Stream) {
-        use interprocess::local_socket::traits::tokio::Stream as _;
-        let (recv, mut send) = stream.split();
+        let (recv, mut send) = tokio::io::split(stream);
         let mut recv = BufReader::new(recv);
         let (out, mut out_rx) = mpsc::unbounded_channel::<ToController>();
         let writer = tokio::spawn(async move {

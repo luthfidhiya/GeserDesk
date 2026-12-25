@@ -33,7 +33,7 @@ in [`docs/PROTOCOL.md`](docs/PROTOCOL.md).
 
 ## Build
 
-Requires Rust ≥ 1.85 (the desktop app; the other crates need ≥ 1.75), Node 22 and
+Requires Rust ≥ 1.97 (the desktop app; the other crates need ≥ 1.88), Node 22 and
 pnpm for the desktop app. On Linux the `inject` feature (M3) needs `libxdo-dev`
 and the desktop app needs the Tauri system packages:
 

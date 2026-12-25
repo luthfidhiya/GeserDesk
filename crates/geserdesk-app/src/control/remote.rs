@@ -63,8 +63,7 @@ impl Remote {
     }
 
     async fn over(stream: Stream, token: String) -> Result<Self, ConnectError> {
-        use interprocess::local_socket::traits::tokio::Stream as _;
-        let (recv, mut send) = stream.split();
+        let (recv, mut send) = tokio::io::split(stream);
         let mut recv = BufReader::new(recv);
 
         let hello = encode(&Request {

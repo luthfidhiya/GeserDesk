@@ -38,7 +38,7 @@ impl Identity {
     /// is never used for trust.
     pub fn generate(name: &str) -> Result<Self, IdentityError> {
         let ck = rcgen::generate_simple_self_signed(vec![format!("geserdesk-{name}")])?;
-        let pem = format!("{}{}", ck.cert.pem(), ck.key_pair.serialize_pem());
+        let pem = format!("{}{}", ck.cert.pem(), ck.signing_key.serialize_pem());
         Self::from_pem(pem.as_bytes(), "<generated>")
     }
 
@@ -54,7 +54,7 @@ impl Identity {
             Ok(bytes) => Self::from_pem(&bytes, &path.display().to_string()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 let ck = rcgen::generate_simple_self_signed(vec![format!("geserdesk-{name}")])?;
-                let pem = format!("{}{}", ck.cert.pem(), ck.key_pair.serialize_pem());
+                let pem = format!("{}{}", ck.cert.pem(), ck.signing_key.serialize_pem());
                 if let Some(dir) = path.parent() {
                     std::fs::create_dir_all(dir).map_err(io)?;
                 }
