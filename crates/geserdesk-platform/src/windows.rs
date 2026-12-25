@@ -176,6 +176,12 @@ struct HookState {
     /// Keys whose press a grab swallowed (HID usage -> repeat count). A release
     /// of any other key began before the grab and belongs to the local desktop.
     keys: RefCell<HashMap<u16, u16>>,
+    /// Keys held on this desktop (HID usage -> virtual key), seen while not
+    /// grabbed. A key still held when a grab starts keeps repeating; those
+    /// repeats are not a press on the other screen, and its release goes to this
+    /// desktop. Taken for a press, the release went to the other screen and
+    /// Windows was left with Shift (or Ctrl, Alt) held until it was pressed again.
+    local_keys: RefCell<HashMap<u16, u32>>,
     /// The same for mouse buttons.
     buttons: RefCell<HashSet<u8>>,
     /// The Home key of the hotkey chord is down (so its repeats and its release
@@ -317,6 +323,14 @@ impl HookState {
         }
 
         if !self.grabbed.get() {
+            if let Some(hid) = hid.filter(|_| info.scanCode != FAKE_LCONTROL_SCAN) {
+                let mut local = self.local_keys.borrow_mut();
+                if down {
+                    local.insert(hid, info.vkCode);
+                } else {
+                    local.remove(&hid);
+                }
+            }
             return false;
         }
         if info.scanCode == FAKE_LCONTROL_SCAN {
@@ -330,6 +344,13 @@ impl HookState {
             );
             return true;
         };
+        if self.local_keys.borrow().contains_key(&hid) {
+            if down {
+                return true; // still repeating from before the grab
+            }
+            self.local_keys.borrow_mut().remove(&hid);
+            return false; // its release is the desktop's
+        }
 
         let action = if down {
             let mut keys = self.keys.borrow_mut();
@@ -627,6 +648,7 @@ impl Capture {
             center: Cell::new((bounds.center().x, bounds.center().y)),
             jump: Cell::new(None),
             keys: RefCell::new(HashMap::new()),
+            local_keys: RefCell::new(HashMap::new()),
             buttons: RefCell::new(HashSet::new()),
             hotkey_down: Cell::new(false),
             cursor_taken: Cell::new(false),
@@ -776,6 +798,12 @@ impl Capture {
             .set(Jump::new((here.x, here.y), (center.x, center.y)));
         self.state.center.set((center.x, center.y));
         self.state.keys.borrow_mut().clear();
+        // A release the hook never saw (the lock screen swallows them) must not
+        // leave a key here, or the other screen would never get it.
+        self.state
+            .local_keys
+            .borrow_mut()
+            .retain(|_, vk| async_down(*vk as i32));
         self.state.buttons.borrow_mut().clear();
         self.state.grabbed.set(true);
         info!("grabbed pointer and keyboard");
@@ -1398,5 +1426,56 @@ mod tests {
         assert!(!jump.predates((1922, 501), now + JUMP_PATIENCE), "too late");
         // Nowhere to come from: the cursor was already there.
         assert!(Jump::new((960, 540), (960, 540)).is_none());
+    }
+
+    #[test]
+    fn a_key_held_when_the_grab_starts_stays_the_desktops() {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let st = HookState {
+            events: tx,
+            grabbed: Cell::new(false),
+            center: Cell::new((960, 540)),
+            jump: Cell::new(None),
+            keys: RefCell::new(HashMap::new()),
+            local_keys: RefCell::new(HashMap::new()),
+            buttons: RefCell::new(HashSet::new()),
+            hotkey_down: Cell::new(false),
+            cursor_taken: Cell::new(false),
+            held: Cell::new(0),
+            caps: Cell::new(false),
+            num: Cell::new(false),
+        };
+        let key = |vk: i32, scan: u32| KBDLLHOOKSTRUCT {
+            vkCode: vk as u32,
+            scanCode: scan,
+            flags: 0,
+            time: 0,
+            dwExtraInfo: 0,
+        };
+        let lshift = key(VK_LSHIFT, 0x2A);
+        let rshift = key(VK_RSHIFT, 0x36);
+
+        // Left Shift goes down here, then the cursor crosses with it held.
+        assert!(!st.on_key(&lshift, WM_KEYDOWN));
+        st.grabbed.set(true);
+        // Its repeats are swallowed and go nowhere; its release reaches Windows.
+        assert!(st.on_key(&lshift, WM_KEYDOWN));
+        assert!(st.on_key(&lshift, WM_KEYDOWN));
+        assert!(!st.on_key(&lshift, WM_KEYUP), "Windows must see it let go");
+        assert!(rx.try_recv().is_err(), "the other screen got a Shift");
+
+        // A key pressed during the grab is the other screen's, release too.
+        assert!(st.on_key(&rshift, WM_KEYDOWN));
+        assert!(st.on_key(&rshift, WM_KEYUP));
+        let actions: Vec<KeyAction> = std::iter::from_fn(|| rx.try_recv().ok())
+            .filter_map(|e| match e {
+                CaptureEvent::Key(k) => Some(k.action),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(actions, vec![KeyAction::Down, KeyAction::Up]);
+        // And so is Left Shift, pressed again now.
+        assert!(st.on_key(&lshift, WM_KEYDOWN));
+        assert!(st.on_key(&lshift, WM_KEYUP));
     }
 }
