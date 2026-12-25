@@ -174,9 +174,8 @@ impl DeskState {
             .collect();
         let sizes = self.sizes.lock().unwrap().clone();
         let size_of = |n: &str| {
-            mons.get(n).map_or(DEFAULT_SIZE, |(m, _)| {
-                desk_size(m, sizes.get(n).copied())
-            })
+            mons.get(n)
+                .map_or(DEFAULT_SIZE, |(m, _)| desk_size(m, sizes.get(n).copied()))
         };
         let origins = effective_origins(
             names,
@@ -300,7 +299,9 @@ impl DeskState {
                 Some(s) if (s.w, s.h) == natural => {
                     sizes.remove(name);
                 }
-                Some(s) if s.w < MIN_SIZE || s.h < MIN_SIZE || s.w > MAX_COORD || s.h > MAX_COORD => {
+                Some(s)
+                    if s.w < MIN_SIZE || s.h < MIN_SIZE || s.w > MAX_COORD || s.h > MAX_COORD =>
+                {
                     return Err(AdminError::BadSize(name.clone()));
                 }
                 Some(s) => {
@@ -836,9 +837,7 @@ mod tests {
     #[test]
     fn without_a_config_file_the_layout_applies_but_is_not_saved() {
         let st = state_with(None);
-        assert!(!st
-            .apply_layout(&req(&[("win", 1920, 0)]), &none())
-            .unwrap());
+        assert!(!st.apply_layout(&req(&[("win", 1920, 0)]), &none()).unwrap());
     }
 
     #[test]

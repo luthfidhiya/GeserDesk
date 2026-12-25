@@ -351,13 +351,48 @@ pub fn write_tuning(path: &std::path::Path, t: &Tuning) -> anyhow::Result<()> {
             put(t, key, v.into());
         }
     }
-    set(options, "switch_delay_ms", i64::from(t.switch_delay_ms), i64::from(def.switch_delay_ms));
-    set(options, "switch_double_tap_ms", i64::from(t.switch_double_tap_ms), i64::from(def.switch_double_tap_ms));
-    set(options, "switch_corner_size", i64::from(t.switch_corner_size), i64::from(def.switch_corner_size));
-    set(options, "jump_zone_size", i64::from(t.jump_zone_size), i64::from(def.jump_zone_size));
-    set(options, "scroll_lock_locks", t.scroll_lock_locks, def.scroll_lock_locks);
-    set(options, "clipboard_sharing", t.clipboard_sharing, def.clipboard_sharing);
-    set(options, "clipboard_files", t.clipboard_files, def.clipboard_files);
+    set(
+        options,
+        "switch_delay_ms",
+        i64::from(t.switch_delay_ms),
+        i64::from(def.switch_delay_ms),
+    );
+    set(
+        options,
+        "switch_double_tap_ms",
+        i64::from(t.switch_double_tap_ms),
+        i64::from(def.switch_double_tap_ms),
+    );
+    set(
+        options,
+        "switch_corner_size",
+        i64::from(t.switch_corner_size),
+        i64::from(def.switch_corner_size),
+    );
+    set(
+        options,
+        "jump_zone_size",
+        i64::from(t.jump_zone_size),
+        i64::from(def.jump_zone_size),
+    );
+    set(
+        options,
+        "scroll_lock_locks",
+        t.scroll_lock_locks,
+        def.scroll_lock_locks,
+    );
+    set(
+        options,
+        "clipboard_sharing",
+        t.clipboard_sharing,
+        def.clipboard_sharing,
+    );
+    set(
+        options,
+        "clipboard_files",
+        t.clipboard_files,
+        def.clipboard_files,
+    );
     if options.is_empty() {
         doc.remove("options");
     }
@@ -596,7 +631,8 @@ mod tests {
     }
 
     fn temp_config(name: &str, text: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("geserdesk-tuning-{}-{name}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("geserdesk-tuning-{}-{name}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("server.toml");
         std::fs::write(&p, text).unwrap();
@@ -628,25 +664,46 @@ mod tests {
         write_tuning(&path, &t).unwrap();
 
         let text = std::fs::read_to_string(&path).unwrap();
-        assert!(text.contains("# mine") && text.contains("# keep") && text.contains("x = 5"), "{text}");
+        assert!(
+            text.contains("# mine") && text.contains("# keep") && text.contains("x = 5"),
+            "{text}"
+        );
         let cfg = Config::load(&path).unwrap();
         assert_eq!(Tuning::of(&cfg), t);
-        assert_eq!(cfg.listen.to_string(), "192.168.1.5:30000", "the address stays");
-        assert_eq!(cfg.layout.neighbor("a", geserdesk_proto::Edge::Right), Some("a"));
+        assert_eq!(
+            cfg.listen.to_string(),
+            "192.168.1.5:30000",
+            "the address stays"
+        );
+        assert_eq!(
+            cfg.layout.neighbor("a", geserdesk_proto::Edge::Right),
+            Some("a")
+        );
     }
 
     #[test]
     fn values_equal_to_their_defaults_are_not_kept_in_the_file() {
         let path = temp_config("defaults", "[[screens]]\nname = \"a\"\n");
-        let mut t = Tuning { switch_delay_ms: 100, ..Tuning::default() };
+        let mut t = Tuning {
+            switch_delay_ms: 100,
+            ..Tuning::default()
+        };
         write_tuning(&path, &t).unwrap();
-        assert!(std::fs::read_to_string(&path).unwrap().contains("switch_delay_ms = 100"));
+        assert!(std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("switch_delay_ms = 100"));
 
         t.switch_delay_ms = 0;
         write_tuning(&path, &t).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
-        assert!(!text.contains("switch_delay_ms") && !text.contains("[options]"), "{text}");
-        assert!(!text.contains("listen"), "the default port adds nothing: {text}");
+        assert!(
+            !text.contains("switch_delay_ms") && !text.contains("[options]"),
+            "{text}"
+        );
+        assert!(
+            !text.contains("listen"),
+            "the default port adds nothing: {text}"
+        );
         assert_eq!(Tuning::of(&Config::load(&path).unwrap()), Tuning::default());
     }
 
@@ -655,9 +712,18 @@ mod tests {
         let path = temp_config("bad", "[[screens]]\nname = \"a\"\n");
         let before = std::fs::read_to_string(&path).unwrap();
         for bad in [
-            Tuning { port: 0, ..Tuning::default() },
-            Tuning { jump_zone_size: 0, ..Tuning::default() },
-            Tuning { switch_corner_size: -1, ..Tuning::default() },
+            Tuning {
+                port: 0,
+                ..Tuning::default()
+            },
+            Tuning {
+                jump_zone_size: 0,
+                ..Tuning::default()
+            },
+            Tuning {
+                switch_corner_size: -1,
+                ..Tuning::default()
+            },
         ] {
             assert!(write_tuning(&path, &bad).is_err(), "{bad:?}");
         }
