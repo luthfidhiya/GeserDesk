@@ -1,0 +1,2 @@
+# The catalogue (MttVDD.cat) signs these exact bytes: a changed line ending breaks it.
+MttVDD.* -text
