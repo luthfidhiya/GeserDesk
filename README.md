@@ -27,6 +27,7 @@ machine only (see M7 below); it has not yet served a second machine.
 | M9 — clipboard sync (text, HTML, pictures) | ✅ built; the real Windows clipboard checked in both directions through a real client (Unicode, CRLF, 900 KB, no echo, `--no-clipboard`); the real X11 clipboard checked on this desktop (text, HTML, a picture, a file list, a change signal) and the real Windows clipboard too (the same five, including GetClipboardSequenceNumber) |
 | M10 — clipboard files (names/sizes announced at once, bytes pulled on arrival) | ✅ built and unit/component tested (manifest collection, path sanitising, the pull itself, routing a request to whichever machine owns the files, pulling for the server's own screen); Nautilus accepts and offers a file list from `arboard` with no extra code; a small always-on-top window shows a pull's progress and can cancel it (seen running on Windows with made-up reports, since a real pull needs a second machine); the Windows build compiles and passes its tests and the Windows clipboard holds a file list, but it was not yet tried with a real Windows client pulling files, nor pasted into a real Explorer/Nautilus from across the network, nor the cancel button against a real pull |
 | M7 — Windows capture (Windows as the server) | ✅ built: low-level keyboard and mouse hooks, a message pump on a dedicated thread, a transparent window that hides the cursor while grabbed. Tested with real hooks on Windows 11 (`SendInput` as the user: pointer, motion deltas, buttons, wheel, keys, auto-repeat, the hotkey, release) and end to end over loopback with a `--dry-run` client (edge push, hand-over, motion, a key, the wheel, `Ctrl+Alt+Home` back), both from the CLI and with the desktop app starting the server and the daemon. Smooth-scroll steps (quarter and half notches, either way) and the characters keys type on German, French and US-International layouts (AltGr, dead keys) were checked too. Not yet served a second machine, or run against an elevated window (Windows does not deliver those) |
+| Wireless monitor (a Windows client shows a Windows server's screen, as a copy or as one more monitor) | ✅ built; both seen on one Windows 11 machine over loopback (the copy at 30 pictures a second, about 10 ms from the capture until it is drawn, colours within 1 of 255; the extra monitor joins and leaves the desktop, and windows left on it come back); not yet between two machines over Wi-Fi |
 
 The full plan is in [`docs/PLAN.md`](docs/PLAN.md); the wire protocol is described
 in [`docs/PROTOCOL.md`](docs/PROTOCOL.md).
@@ -163,11 +164,13 @@ opened. See *Daemon and controllers* below.
   *AppIndicator* extension) closing the window quits the app, still not the session.
 * **Alat** (title bar) opens tool windows: *Pengaturan lanjutan* (config file, port,
   switching, sharing), *Tombol khusus* (special keys, below), *Clipboard* (copies of
-  files, below), *Daftar client*, *Terminal* (runs the CLI) and *Log*.
+  files, below), *Daftar client*, *Monitor nirkabel* and
+  *Driver monitor* (below), *Terminal* (runs the CLI) and *Log*.
 * Settings are remembered in `gui.toml` next to the identity files.
 * `--start` begins as soon as the app opens: `pnpm -C apps/desktop tauri dev -- -- --start`.
 * `GESERDESK_NO_CAPTURE=1` keeps a server started from the app from capturing this
-  machine's keyboard and mouse (for trying the app out).
+  machine's keyboard and mouse (for trying the app out), and `GESERDESK_CONFIG_DIR` makes
+  it use another folder for the settings, identities and known servers.
 
 ## Daemon and controllers
 
@@ -300,6 +303,47 @@ alone: the combination's modifiers are let go on it first. Modifiers are `ctrl`,
 the navigation keys, or `hid:0x..`. A client can press brightness and microphone mute only
 on Linux: Windows has no key for them.
 
+## Wireless monitor
+
+A client can show the server's screen, so a second computer serves as a monitor. Windows
+on both sides for now. On the client: *Alat > Monitor nirkabel* (*Tools > Wireless
+monitor*), choose, *Tampilkan*:
+
+* **Perluas** (*Extend*): the client becomes one more monitor of the server, the size of
+  its own screen. Move windows there as to any monitor.
+* **Cermin** (*Mirror*): a copy of one of the server's monitors; with several, choose which
+  in the bar at the top.
+
+The picture fills the screen. **Esc** leaves full screen, **F11** toggles it, and moving the
+mouse brings up a bar with the pictures per second, the delay and *Hentikan* (*Stop*). When the
+connection breaks the client asks again by itself.
+
+* **It must be allowed, per client.** On the server, *Alat > Daftar client > Boleh
+  menampilkan layar komputer ini*. Off unless you turn it on, because whoever may do this
+  sees everything on the screen. Turning it off ends the picture at once, and the main
+  window says so for as long as the screen is being shown. In the config it is
+  `share_screen = true` on the `[[screens]]` entry. Only a trusted client that is
+  connected as usual can ask, and never with `--no-tls`.
+* **Extend needs a driver on the server.** Windows cannot have a monitor with nothing
+  plugged in by itself. On the server, *Alat > Driver monitor > Pasang driver* installs one
+  (once; Windows asks for an administrator), and *Copot* removes it again. It is the
+  [Virtual Display Driver](https://github.com/VirtualDrivers/Virtual-Display-Driver), a
+  separate MIT-licensed project, which comes with GeserDesk unchanged and signed by its
+  publisher (64-bit Intel and AMD computers). GeserDesk joins its monitor to the desktop
+  when a client asks and takes it off when it stops, a few seconds after a connection that
+  broke, or at the next start if the server died; none of that needs an administrator.
+  Move it in Windows' own display settings; the place is remembered. Remove the driver
+  before updating the graphics driver and install it again afterwards.
+* **The mouse while extending.** The client is part of the server's desktop then, so the
+  cursor goes there as to any monitor and the keyboard types into the server's windows.
+  Controlling the client itself is paused until it stops; the clipboard is not.
+* **What it costs.** H.264 by the graphics card when it can, by the processor when it
+  cannot. The bitrate starts at 8 Mbit/s and follows the network between 1 and 20; on a
+  slow one pictures are skipped, never queued. A still screen sends almost nothing.
+* **Limits.** No sound. The UAC prompt and the lock screen cannot be captured. Thin
+  coloured text is a little softer than on a cable. 30 pictures a second at most: made for
+  ordinary work, not for games.
+
 ## Security
 
 Every machine has a self-signed certificate (created on first run, kept in
@@ -341,6 +385,7 @@ those of your profile folder (you, `SYSTEM` and the Administrators). Nobody is t
 crates/geserdesk-proto     message types, postcard codec, length-prefixed framing
 crates/geserdesk-tls       TLS identities, certificate pinning, fingerprints
 crates/geserdesk-platform  input capture: X11 and Windows backends, evdev and scan code->HID key tables
+crates/geserdesk-video     the screen as H.264 (Windows: capture, encoder, the extra monitor and its driver)
 crates/geserdesk-server    TOML config, layout + switch policy, client hub, router, listener,
                            admin (what a front end reads and changes while it runs)
 crates/geserdesk-client    connection + handshake, the InputSink trait + enigo backend

@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 # GeserDesk Wire Protocol
 
-Version 4.0. This is a new protocol; it does **not** interoperate with Input
+Version 4.1. This is a new protocol; it does **not** interoperate with Input
 Leap / Barrier / Synergy.
 
 Source of truth: `crates/geserdesk-proto`. This document describes the shape;
@@ -64,6 +64,7 @@ Every message is one length-prefixed frame:
 | `FileReadResult` | `Data(Vec<u8>)` \| `Err(FileReadError)` |
 | `FileReadError` | `NotFound` \| `Changed` \| `Denied` \| `Superseded` |
 | `Options` | `{ clipboard_sharing: bool, clipboard_max_bytes: u64, clipboard_files: bool, clipboard_files_max_bytes: u64, scroll_lock_locks: bool, screensaver_sync: bool, relative_mouse_moves: bool }` |
+| `VideoMode` | `Mirror` \| `Extend` |
 | `CloseReason` | `ServerShutdown` \| `Timeout` \| `ProtocolError` \| `Reconfigured` |
 
 ### `hid` — physical key identity
@@ -95,6 +96,9 @@ ignores it. The wire format and the version are unchanged.
 | `FileRead { seq, req, index, offset, len }` | Read up to `len` bytes at `offset` of entry `index` of the file manifest `seq` named (see *Files*); answered with `FileReply`. |
 | `FileReply { req, result }` | The answer to a `ServerMsg::FileRead` this client was sent (it owns that `seq`'s files). |
 | `KeepAlive` | Reply to `ServerMsg::KeepAlive`. |
+| `VideoHello { version, name, mode, monitor, size }` | 4.1. First frame of a *video* connection, in place of `Hello` (see *Wireless monitor*). |
+| `VideoAck { seq }` | 4.1. Picture `seq` is on the screen. |
+| `VideoKeyframe` | 4.1. Decoding cannot go on; send a picture that stands alone. |
 
 ### Server → client (`ServerMsg`)
 
@@ -114,6 +118,8 @@ ignores it. The wire format and the version are unchanged.
 | `SetOptions(Options)` | Push a new set of runtime options. |
 | `Close(CloseReason)` | The server is closing the connection. |
 | `KeepAlive` | Liveness probe; the client must reply with `ClientMsg::KeepAlive`. |
+| `VideoStart { size, monitors, monitor }` | 4.1. Pictures of `size` follow, beginning with a key frame; `monitors` are the server's and `monitor` the index of the one shown. Sent again when any of it changes. |
+| `VideoFrame { seq, key, delay_ms, data }` | 4.1. One picture: H.264 Annex B, with the parameter sets inside every key frame. `delay_ms` is how long a recent picture took from its capture until its ack was back. |
 
 ## Handshake
 
@@ -224,8 +230,42 @@ follows the same push as above, but only ever announces a [`FileManifest`](#type
 
 A peer that predates files sharing cannot be talked to at all: see **Changes**.
 
+## Wireless monitor
+
+A client may show the server's screen: a copy of a monitor (`Mirror`), or a monitor of the
+server's that exists only there (`Extend`). The pictures have a **connection of their own**,
+to the same port with the same certificates, so they never hold up input.
+
+1. The client opens it only to a server whose certificate it has pinned already, and sends
+   `VideoHello`: the screen `name` it is connected as, the `mode`, for `Mirror` the index
+   of the `monitor` (`None`: the primary one), and the `size` of its own screen in pixels.
+2. The server answers `VideoStart`, or `Rejected` with one of the reasons in
+   `geserdesk_proto::video::refusal`. It requires, all at once: TLS; the certificate
+   approved for that name; `share_screen = true` for it in the config; the screen not
+   turned off; an ordinary session of that name running; and no other video session of it.
+   A stranger here is *not* recorded as pending approval. The conditions are checked again
+   whenever one changes, and `Rejected` may come at any time, ending the session.
+3. `VideoFrame`s follow, `seq` counting from 1. The client answers each with `VideoAck`
+   once it is drawn (or skipped); an ack covers every earlier picture too. The server keeps
+   at most **3** unanswered and captures nothing while it waits, so the next picture is
+   always the newest. It sets the bitrate by the time the acks take.
+4. A picture without `key` needs the ones before it. A client that cannot decode asks with
+   `VideoKeyframe`.
+5. `KeepAlive` works as on the ordinary connection, except that nothing answers a missing
+   one: either side just closes. A client that is done closes the TLS session properly; if
+   the connection breaks instead, the server keeps an extra monitor for 6 s in case the
+   client is right back.
+6. While a client is an extra monitor, the server sends its ordinary connection no
+   `Enter` and no input (its screen is part of the server's desktop); the clipboard goes on.
+
+A 4.0 server cannot decode `VideoHello` and closes the connection.
+
 ## Changes
 
+- **4.1** — the wireless monitor: `VideoHello`, `VideoAck` and `VideoKeyframe` at the end
+  of `ClientMsg`, `VideoStart` and `VideoFrame` at the end of `ServerMsg`. Everything
+  before them keeps its encoding, and they are only used on a connection that begins with
+  `VideoHello`, so 4.0 and 4.1 peers work together without it.
 - **4.0** — a copy of files (not dragged) travels as a `FileManifest` inside
   `ClipboardContent`, pulled afterwards with `FileRead`/`FileReply` (replacing
   `FileOffer`/`FileChunk`, which were never implemented). The message shapes
