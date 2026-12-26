@@ -41,6 +41,10 @@ pub const SERVER_NAME: &str = "geserdesk";
 /// configuration directory (`~/.config/geserdesk` on Linux, `%APPDATA%\\geserdesk`
 /// on Windows). `None` if the platform has no home directory.
 pub fn default_dir() -> Option<std::path::PathBuf> {
+    // For trying the app without touching this user's settings and identity.
+    if let Some(dir) = std::env::var_os("GESERDESK_CONFIG_DIR").filter(|d| !d.is_empty()) {
+        return Some(dir.into());
+    }
     directories::ProjectDirs::from("", "", "geserdesk").map(|d| d.config_dir().to_path_buf())
 }
 

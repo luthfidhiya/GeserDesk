@@ -45,6 +45,25 @@ const KNOWN: [RegExp, Words, Words][] = [
   [/"([^"]*)" is not a virtual key \(1 to 0xFE\)/, (v) => `"${v}" bukan virtual key (1 sampai 0xFE)`, (v) => `"${v}" is not a virtual key (1 to 0xFE)`],
   [/: use ignore, keysym:0x\.\.\., vk:0x\.\.\. or action:name/, () => ': pakai ignore, keysym:0x..., vk:0x... atau action:nama', () => ': use ignore, keysym:0x..., vk:0x... or action:name'],
   [/: not a received copy/, () => ': bukan salinan yang diterima', () => ': not a received copy'],
+  // Why the server does not share its screen (crates/geserdesk-proto/src/video.rs).
+  [/the server has not allowed this computer to see its screen/, () => 'server belum mengizinkan komputer ini menampilkan layarnya (di server: Alat, Daftar client)', () => 'the server has not allowed this computer to show its screen (on the server: Tools, Clients)'],
+  [/connect this computer to the server first/, () => 'sambungkan dulu komputer ini ke server sebagai client', () => 'connect this computer to the server as a client first'],
+  [/the server does not trust this computer/, () => 'server belum mempercayai komputer ini', () => 'the server does not trust this computer'],
+  [/the server runs without encryption, so it does not share its screen/, () => 'server berjalan tanpa enkripsi, jadi layarnya tidak dibagikan', () => 'the server runs without encryption, so it does not share its screen'],
+  [/this computer already shows the server's screen/, () => 'komputer ini sudah menampilkan layar server', () => "this computer already shows the server's screen"],
+  [/the server has no virtual display driver/, () => 'driver monitor virtual belum terpasang di server (di server: Alat, Driver monitor)', () => 'the server has no virtual display driver (on the server: Tools, Monitor driver)'],
+  [/another computer is already the server's extra monitor/, () => 'komputer lain sudah jadi monitor tambahan server', () => "another computer is already the server's extra monitor"],
+  [/the server's system cannot share its screen yet/, () => 'sistem di server belum bisa membagikan layar (baru Windows)', () => "the server's system cannot share its screen yet (only Windows can)"],
+  [/the server's GeserDesk is too old to share its screen/, () => 'GeserDesk di server terlalu lama untuk membagikan layar; perbarui dulu', () => "the server's GeserDesk is too old to share its screen; update it first"],
+  [/the server could not capture its screen/, () => 'server gagal menangkap layarnya', () => 'the server could not capture its screen'],
+  // From installing the driver (crates/geserdesk-video/src/driver.rs).
+  [/there is no virtual display driver for this system/, () => 'tidak ada driver monitor tambahan untuk sistem ini', () => 'there is no extra monitor driver for this system'],
+  [/the administrator permission was not given/, () => 'izin admin tidak diberikan', () => 'the administrator permission was not given'],
+  [/Windows was told not to trust the driver's publisher/, () => 'penerbit driver tidak disetujui, jadi driver tidak dipasang', () => "the driver's publisher was not accepted, so it was not installed"],
+  [/the driver was installed by another program; remove it there/, () => 'driver dipasang oleh program lain; copot dari sana', () => 'the driver was installed by another program; remove it there'],
+  [/restart Windows to finish/, () => 'mulai ulang Windows untuk menyelesaikannya', () => 'restart Windows to finish'],
+  [/Windows did not start the driver's monitor/, () => 'driver terpasang, tapi Windows tidak menyalakan monitornya', () => 'the driver is installed, but Windows did not start its monitor'],
+  [/Windows refused the driver: (.*)/, (e) => `Windows menolak driver: ${e}`, (e) => `Windows refused the driver: ${e}`],
   [/no config folder on this machine/, () => 'tidak ada folder konfigurasi di komputer ini', () => 'no config folder on this machine'],
 ]
 

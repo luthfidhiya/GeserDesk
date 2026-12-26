@@ -1,12 +1,13 @@
 // The only file that talks to the Rust shell. Everything else uses these.
 
-import { invoke } from '@tauri-apps/api/core'
+import { Channel, invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { localizeError } from '@/lib/errors'
 import { currentLang } from '@/lib/i18n'
 import type {
   DaemonInfo,
   DeskSnapshot,
+  DisplayDriver,
   LogLine,
   KeyAction,
   ReceivedCopy,
@@ -14,6 +15,7 @@ import type {
   KeyEntries,
   Mode,
   Point,
+  ScreenWord,
   Settings,
   Size,
   Status,
@@ -21,6 +23,7 @@ import type {
   Tuning,
   TrustedClient,
   TrustPrompt,
+  VideoMode,
 } from '@/types'
 
 export const ipc = {
@@ -64,6 +67,8 @@ export const ipc = {
   trustedClients: () => invoke<TrustedClient[]>('trusted_clients'),
   /** Turn a client's screen off or on; the server keeps it in its config. */
   setScreenDisabled: (name: string, disabled: boolean) => invoke<void>('set_screen_disabled', { name, disabled }),
+  /** Let a client show this server's screen, or stop it at once; kept in the config. */
+  setShareScreen: (name: string, share: boolean) => invoke<void>('set_share_screen', { name, share }),
   approveClient: (name: string, fingerprint: string) =>
     invoke<void>('approve_client', { name, fingerprint }),
   dismissClient: (name: string, fingerprint: string) =>
@@ -78,11 +83,27 @@ export const ipc = {
 
   /** The "Tentang GeserDesk" box. */
   showAbout: () => invoke<void>('show_about'),
-  /** Open (or raise) a tool window: `settings`, `terminal` or `log`. */
-  openTool: (tool: 'settings' | 'keys' | 'clipboard' | 'terminal' | 'log') => invoke<void>('open_tool', { tool }),
+  /** Open (or raise) a tool window: `settings`, `screen`, `terminal`, `log`, ... */
+  openTool: (tool: 'settings' | 'keys' | 'clipboard' | 'screen' | 'terminal' | 'log') => invoke<void>('open_tool', { tool }),
   /** Run `geserdesk <line>` (the CLI beside the app). Output and the end arrive as events with the id it returns. */
   terminalRun: (line: string) => invoke<number>('terminal_run', { line }),
   terminalKill: () => invoke<void>('terminal_kill'),
+
+  /**
+   * Show the server's screen on this computer. `hear` gets the pictures (as an
+   * `ArrayBuffer`, see `unpack`) and what happens to them. Resolves to the id for the two below.
+   */
+  screenStart: (mode: VideoMode, monitor: number | null, hear: (message: ArrayBuffer | ScreenWord) => void) => {
+    const page = new Channel<ArrayBuffer | ScreenWord>()
+    page.onmessage = hear
+    return invoke<number>('screen_start', { mode, monitor, page })
+  },
+  screenShown: (id: number, seq: number) => invoke<void>('screen_shown', { id, seq }),
+  screenKeyframe: (id: number) => invoke<void>('screen_keyframe', { id }),
+  displayDriver: () => invoke<DisplayDriver>('display_driver'),
+  /** Install or remove it. Windows asks for permission; resolves when it is done. */
+  setDisplayDriver: (installed: boolean) => invoke<void>('set_display_driver', { installed }),
+  screenStop: () => invoke<void>('screen_stop'),
 
   /** Stop the files pull in progress; what it staged is removed. */
   cancelTransfer: () => invoke<void>('cancel_transfer'),

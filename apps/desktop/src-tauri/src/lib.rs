@@ -38,6 +38,7 @@ pub fn run() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .manage(AppState::new())
         .manage(terminal::TerminalState::default())
+        .manage(commands::screen::Showing::default())
         .setup(|app| {
             link::start(app.handle());
             tray::build(app.handle());
@@ -66,6 +67,13 @@ pub fn run() {
                 // A command still running in the terminal ends with its window.
                 ("terminal", WindowEvent::Destroyed) => {
                     terminal::kill(&window.app_handle().state::<terminal::TerminalState>());
+                }
+                // The server gets its desktop back with it.
+                ("screen", WindowEvent::Destroyed) => {
+                    window
+                        .app_handle()
+                        .state::<commands::screen::Showing>()
+                        .stop();
                 }
                 _ => {}
             }
@@ -98,6 +106,13 @@ pub fn run() {
             commands::trust::revoke_client,
             commands::trust::trusted_clients,
             commands::trust::set_screen_disabled,
+            commands::trust::set_share_screen,
+            commands::driver::display_driver,
+            commands::driver::set_display_driver,
+            commands::screen::screen_start,
+            commands::screen::screen_shown,
+            commands::screen::screen_keyframe,
+            commands::screen::screen_stop,
             commands::trust::current_server_prompt,
             commands::trust::answer_server_prompt,
             commands::log::log_snapshot,

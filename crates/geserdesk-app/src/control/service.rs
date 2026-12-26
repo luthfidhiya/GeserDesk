@@ -249,6 +249,12 @@ impl Service {
                     .map(|()| Reply::Done)
                     .map_err(|e| e.to_string())
             }
+            Command::SetShareScreen { name, share } => {
+                let desk = self.session.desk().ok_or("server belum berjalan")?;
+                desk.set_share_screen(&name, share)
+                    .map(|()| Reply::Done)
+                    .map_err(|e| e.to_string())
+            }
             Command::CurrentPrompt => Ok(Reply::Prompt(
                 self.session.subscribe_prompt().borrow().clone(),
             )),

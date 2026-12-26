@@ -130,6 +130,8 @@ pub struct TrustedClient {
     pub fingerprint: String,
     /// Its screen is turned off (`disabled = true` in the config).
     pub disabled: bool,
+    /// It may show the server's screen (`share_screen = true`).
+    pub share_screen: bool,
 }
 
 /// The clients the config at `path` trusts, read from the file alone (no server needs
@@ -140,12 +142,13 @@ pub fn trusted_clients(path: &Path) -> Result<Vec<TrustedClient>, String> {
     }
     let config =
         geserdesk_server::Config::load(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let off = config.disabled;
+    let (off, shares) = (config.disabled, config.share_screen);
     Ok(config
         .trusted
         .into_iter()
         .map(|(name, fp)| TrustedClient {
             disabled: off.contains(&name),
+            share_screen: shares.contains(&name),
             name,
             fingerprint: fp.to_string(),
         })
@@ -163,6 +166,13 @@ pub fn revoke_trusted(path: &Path, name: &str) -> Result<(), String> {
 /// to do it.
 pub fn set_disabled_in_config(path: &Path, name: &str, disabled: bool) -> Result<(), String> {
     geserdesk_server::admin::write_disabled(path, name, disabled)
+        .map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Let the client `name` show the server's screen, or not, in the config at `path`, for
+/// when no server is running to do it.
+pub fn set_share_screen_in_config(path: &Path, name: &str, share: bool) -> Result<(), String> {
+    geserdesk_server::admin::write_share_screen(path, name, share)
         .map_err(|e| format!("{}: {e}", path.display()))
 }
 
@@ -420,7 +430,8 @@ fingerprint = \"{fp}\"
             [TrustedClient {
                 name: "b".into(),
                 fingerprint: fp.to_string(),
-                disabled: false
+                disabled: false,
+                share_screen: false
             }]
         );
 
@@ -457,6 +468,12 @@ fingerprint = \"{fp}\"
         assert!(trusted_clients(&path).unwrap()[0].disabled);
         set_disabled_in_config(&path, "b", false).unwrap();
         assert!(!trusted_clients(&path).unwrap()[0].disabled);
+
+        assert!(!trusted_clients(&path).unwrap()[0].share_screen);
+        set_share_screen_in_config(&path, "b", true).unwrap();
+        assert!(trusted_clients(&path).unwrap()[0].share_screen);
+        set_share_screen_in_config(&path, "b", false).unwrap();
+        assert!(!trusted_clients(&path).unwrap()[0].share_screen);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

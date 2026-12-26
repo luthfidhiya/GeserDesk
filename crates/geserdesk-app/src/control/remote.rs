@@ -268,6 +268,14 @@ impl Remote {
         .await
     }
 
+    pub async fn set_share_screen(&self, name: &str, share: bool) -> Result<(), String> {
+        self.done(Command::SetShareScreen {
+            name: name.into(),
+            share,
+        })
+        .await
+    }
+
     pub async fn current_prompt(&self) -> Result<Option<TrustPrompt>, String> {
         match self.request(Command::CurrentPrompt).await? {
             Reply::Prompt(p) => Ok(p),

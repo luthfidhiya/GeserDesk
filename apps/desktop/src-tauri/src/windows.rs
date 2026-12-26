@@ -17,6 +17,7 @@ enum Tool {
     Settings,
     Keys,
     Clipboard,
+    Screen,
     Terminal,
     Log,
 }
@@ -27,6 +28,7 @@ impl Tool {
             Tool::Settings => "settings",
             Tool::Keys => "keys",
             Tool::Clipboard => "clipboard",
+            Tool::Screen => "screen",
             Tool::Terminal => "terminal",
             Tool::Log => "log",
         }
@@ -38,15 +40,17 @@ impl Tool {
             Tool::Settings => tr(app, "Pengaturan lanjutan", "Advanced settings"),
             Tool::Keys => tr(app, "Tombol khusus", "Special keys"),
             Tool::Clipboard => "Clipboard",
+            Tool::Screen => tr(app, "Monitor nirkabel", "Wireless monitor"),
             Tool::Terminal => "Terminal",
             Tool::Log => "Log",
         }
     }
 
-    const ALL: [Tool; 5] = [
+    const ALL: [Tool; 6] = [
         Tool::Settings,
         Tool::Keys,
         Tool::Clipboard,
+        Tool::Screen,
         Tool::Terminal,
         Tool::Log,
     ];
@@ -56,19 +60,22 @@ impl Tool {
             Tool::Settings => (560.0, 640.0),
             Tool::Keys => (640.0, 720.0),
             Tool::Clipboard => (640.0, 600.0),
+            Tool::Screen => (860.0, 560.0),
             Tool::Terminal => (780.0, 480.0),
             Tool::Log => (820.0, 520.0),
         }
     }
 }
 
-/// The page asks for a tool window by its label (`settings`, `keys`, `clipboard`, `terminal`, `log`).
+/// The page asks for a tool window by its label (`settings`, `keys`, `clipboard`, `screen`, `terminal`,
+/// `log`).
 #[tauri::command]
 pub fn open_tool(app: AppHandle, tool: String) -> Result<(), String> {
     let tool = match tool.as_str() {
         "settings" => Tool::Settings,
         "keys" => Tool::Keys,
         "clipboard" => Tool::Clipboard,
+        "screen" => Tool::Screen,
         "terminal" => Tool::Terminal,
         "log" => Tool::Log,
         other => return Err(format!("jendela tidak dikenal: {other}")),

@@ -6,11 +6,12 @@ import AdvancedWindow from './windows/AdvancedWindow'
 import { useSettings } from './hooks/useSettings'
 import { LangProvider, pick, setCurrentLang, type Lang } from './lib/i18n'
 import { ipc } from './lib/ipc'
-import { openClients } from './lib/panels'
+import { openClients, openDriver } from './lib/panels'
 import Frame, { type Menu } from './windows/Frame'
 import ClipboardWindow from './windows/ClipboardWindow'
 import KeysWindow from './windows/KeysWindow'
 import LogWindow from './windows/LogWindow'
+import ScreenWindow from './windows/ScreenWindow'
 import TerminalWindow from './windows/TerminalWindow'
 import './index.css'
 
@@ -26,6 +27,7 @@ const tools = {
   settings: { Page: AdvancedWindow, title: ['Pengaturan lanjutan', 'Advanced settings'] },
   keys: { Page: KeysWindow, title: ['Tombol khusus', 'Special keys'] },
   clipboard: { Page: ClipboardWindow, title: ['Clipboard', 'Clipboard'] },
+  screen: { Page: ScreenWindow, title: ['Monitor nirkabel', 'Wireless monitor'] },
   terminal: { Page: TerminalWindow, title: ['Terminal', 'Terminal'] },
   log: { Page: LogWindow, title: ['Log', 'Log'] },
 } as const
@@ -42,6 +44,8 @@ function mainMenus(lang: Lang, setLang: (l: Lang) => void): Menu[] {
         { label: t('Tombol khusus', 'Special keys'), run: () => void ipc.openTool('keys') },
         { label: 'Clipboard', run: () => void ipc.openTool('clipboard') },
         { label: t('Daftar client', 'Clients'), run: openClients },
+        { label: t('Monitor nirkabel', 'Wireless monitor'), run: () => void ipc.openTool('screen') },
+        { label: t('Driver monitor', 'Monitor driver'), run: openDriver },
         { label: 'Terminal', run: () => void ipc.openTool('terminal') },
         { label: 'Log', run: () => void ipc.openTool('log') },
       ],

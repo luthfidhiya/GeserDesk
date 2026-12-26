@@ -2,8 +2,8 @@
 use std::path::PathBuf;
 
 use geserdesk_app::settings::{
-    default_config_path, revoke_trusted, set_disabled_in_config, trusted_clients as read_trusted,
-    TrustedClient,
+    default_config_path, revoke_trusted, set_disabled_in_config, set_share_screen_in_config,
+    trusted_clients as read_trusted, TrustedClient,
 };
 use geserdesk_app::TrustPrompt;
 use tauri::State;
@@ -42,6 +42,22 @@ pub async fn set_screen_disabled(
         }
     }
     set_disabled_in_config(&config_path(&state).await, &name, disabled)
+}
+
+/// Let a client show the server's screen, or stop it: through the running server when there
+/// is one (it stops a picture being sent at once), else in the config file.
+#[tauri::command]
+pub async fn set_share_screen(
+    state: State<'_, AppState>,
+    name: String,
+    share: bool,
+) -> Result<(), String> {
+    if let Some(remote) = state.remote() {
+        if matches!(remote.desk().await, Ok(Some(_))) {
+            return remote.set_share_screen(&name, share).await;
+        }
+    }
+    set_share_screen_in_config(&config_path(&state).await, &name, share)
 }
 
 /// The server's config file: the one a running server was started with, else the

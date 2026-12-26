@@ -17,7 +17,7 @@ use geserdesk_proto::{
     PROTOCOL_VERSION,
 };
 use geserdesk_tls::rustls::pki_types::ServerName;
-use geserdesk_tls::tokio_rustls::TlsConnector;
+use geserdesk_tls::tokio_rustls::{client::TlsStream, TlsConnector};
 use geserdesk_tls::{client_config, peer_fingerprint, Fingerprint, Identity};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
@@ -269,7 +269,7 @@ impl ConnectError {
     /// Whether trying again could ever help. A protocol mismatch needs the
     /// programs updated; a changed or refused server certificate needs a
     /// person to look. None of them is fixed by retrying.
-    fn is_fatal(&self) -> bool {
+    pub(crate) fn is_fatal(&self) -> bool {
         matches!(
             self,
             ConnectError::Incompatible(_)
@@ -358,6 +358,49 @@ pub async fn connect(config: &ClientConfig, sink: impl InputSink) -> Result<(), 
     connect_observed(config, sink, &|_| {}).await
 }
 
+/// Reach `server` (`host:port`).
+pub(crate) async fn open_tcp(server: &str) -> Result<TcpStream, ConnectError> {
+    let stream = TcpStream::connect(server)
+        .await
+        .map_err(|source| ConnectError::Connect {
+            server: server.to_string(),
+            source,
+        })?;
+    let _ = stream.set_nodelay(true);
+    Ok(stream)
+}
+
+/// The TLS handshake with `server`, which must present `pinned` when there is one.
+/// Returns the certificate it did present.
+pub(crate) async fn secure(
+    stream: TcpStream,
+    server: &str,
+    identity: &Identity,
+    pinned: Option<Fingerprint>,
+    patience: Duration,
+) -> Result<(TlsStream<TcpStream>, Fingerprint), ConnectError> {
+    let (cfg, observed) =
+        client_config(identity, pinned).map_err(|e| ConnectError::Tls(e.to_string()))?;
+    let name = ServerName::try_from(geserdesk_tls::SERVER_NAME).expect("a valid DNS name");
+    let handshake = tokio::time::timeout(patience, TlsConnector::from(cfg).connect(name, stream))
+        .await
+        .map_err(|_| ConnectError::HandshakeTimeout)?;
+    let secured = handshake.map_err(|e| {
+        let seen = *observed.lock().unwrap();
+        match (pinned, seen) {
+            (Some(expected), Some(seen)) if expected != seen => ConnectError::ServerChanged {
+                server: server.to_string(),
+                expected,
+                seen,
+            },
+            _ => ConnectError::Tls(e.to_string()),
+        }
+    })?;
+    let seen = peer_fingerprint(secured.get_ref().1.peer_certificates())
+        .ok_or_else(|| ConnectError::Tls("the server sent no certificate".into()))?;
+    Ok((secured, seen))
+}
+
 /// [`connect`] that reports progress to `on_status`.
 pub async fn connect_observed(
     config: &ClientConfig,
@@ -368,14 +411,7 @@ pub async fn connect_observed(
     let mut just_trusted: Option<Fingerprint> = None;
     loop {
         on_status(ClientStatus::Connecting);
-        let stream =
-            TcpStream::connect(&config.server)
-                .await
-                .map_err(|source| ConnectError::Connect {
-                    server: config.server.clone(),
-                    source,
-                })?;
-        let _ = stream.set_nodelay(true);
+        let stream = open_tcp(&config.server).await?;
 
         let Some(tls) = &config.tls else {
             warn!("connecting WITHOUT encryption or server verification (--no-tls)");
@@ -385,33 +421,14 @@ pub async fn connect_observed(
         // Pin the server we know; for one we do not, accept the certificate at
         // the TLS layer and ask before a single application byte is sent.
         let pinned = just_trusted.or_else(|| tls.trust.pinned(&config.server));
-        let (cfg, observed) =
-            client_config(&tls.identity, pinned).map_err(|e| ConnectError::Tls(e.to_string()))?;
-        let name = ServerName::try_from(geserdesk_tls::SERVER_NAME).expect("a valid DNS name");
-        let handshake = tokio::time::timeout(
+        let (secured, seen) = secure(
+            stream,
+            &config.server,
+            &tls.identity,
+            pinned,
             config.handshake_timeout,
-            TlsConnector::from(cfg).connect(name, stream),
         )
-        .await
-        .map_err(|_| ConnectError::HandshakeTimeout)?;
-        let secured = match handshake {
-            Ok(s) => s,
-            Err(e) => {
-                let seen = *observed.lock().unwrap();
-                return Err(match (pinned, seen) {
-                    (Some(expected), Some(seen)) if expected != seen => {
-                        ConnectError::ServerChanged {
-                            server: config.server.clone(),
-                            expected,
-                            seen,
-                        }
-                    }
-                    _ => ConnectError::Tls(e.to_string()),
-                });
-            }
-        };
-        let seen = peer_fingerprint(secured.get_ref().1.peer_certificates())
-            .ok_or_else(|| ConnectError::Tls("the server sent no certificate".into()))?;
+        .await?;
 
         if pinned.is_none() {
             let trust = Arc::clone(&tls.trust);

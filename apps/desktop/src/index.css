@@ -173,3 +173,8 @@ body { margin: 0; overflow: hidden; }
 .titlebar .menu-item:hover {
   background: var(--tb-hover);
 }
+
+/* The wireless monitor fills the screen: no title bar over the picture. */
+:root[data-fullscreen] .titlebar {
+    display: none;
+}

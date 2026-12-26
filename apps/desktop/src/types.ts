@@ -109,7 +109,31 @@ export interface Screen {
   trusted_fingerprint: string | null
   /** Turned off: nothing connects as it until it is turned on again. */
   disabled: boolean
+  /** It may show the server's screen. */
+  share_screen: boolean
+  /** It shows it now, and how. */
+  watching: VideoMode | null
 }
+
+/** A copy of a monitor of the server's, or a new one of its own (wireless monitor). */
+export type VideoMode = 'mirror' | 'extend'
+
+/** Whether a client can be an extra monitor of the server. */
+export type ExtraSupport = 'unsupported' | 'no_driver' | 'ready'
+
+/** The driver behind an extra monitor, on this computer (crates/geserdesk-video/src/driver.rs). */
+export interface DisplayDriver {
+  /** This app carries one for this system. */
+  available: boolean
+  installed: boolean
+  /** This app installed it, so it may remove it. */
+  ours: boolean
+}
+
+/** What the wireless monitor window is told, besides the pictures (src-tauri/src/commands/screen.rs). */
+export type ScreenWord =
+  | { kind: 'start'; size: Size; monitors: Rect[]; monitor: number }
+  | { kind: 'ended'; why: string | null; retry: boolean }
 
 /** A client the server trusts: the screen name it may use and its certificate. */
 export interface TrustedClient {
@@ -117,6 +141,8 @@ export interface TrustedClient {
   fingerprint: string
   /** Its screen is turned off. */
   disabled: boolean
+  /** It may show the server's screen. */
+  share_screen: boolean
 }
 
 export interface Pending {
@@ -136,6 +162,7 @@ export interface DeskSnapshot {
   tls: boolean
   server_fingerprint: string | null
   pending: Pending[]
+  extra_monitor: ExtraSupport
 }
 
 /** Where a machine sits on the desk and, when stretched, how big it is there. */

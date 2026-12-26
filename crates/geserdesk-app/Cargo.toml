@@ -18,6 +18,7 @@ inject = ["geserdesk-client/inject"]
 geserdesk-tls.workspace = true
 geserdesk-platform.workspace = true
 geserdesk-server.workspace = true
+geserdesk-video.workspace = true
 geserdesk-client.workspace = true
 geserdesk-clipboard.workspace = true
 tokio.workspace = true

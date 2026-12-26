@@ -4,7 +4,9 @@
 
 pub mod clipboard;
 pub mod desk;
+pub mod driver;
 pub mod log;
+pub mod screen;
 pub mod session;
 pub mod settings;
 pub mod transfer;

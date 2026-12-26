@@ -21,7 +21,7 @@ use crate::trust::TrustPrompt;
 
 /// Bumped when the messages change shape. A daemon outlives the app that
 /// started it, so the two can disagree after an upgrade.
-pub const PROTOCOL: u32 = 7;
+pub const PROTOCOL: u32 = 8;
 
 /// Longest line either side accepts, so a stray peer cannot make us buffer
 /// without end.
@@ -124,6 +124,11 @@ pub enum Command {
     SetDisabled {
         name: String,
         disabled: bool,
+    },
+    /// Let a client show the server's screen, or stop it (kept in the server's config).
+    SetShareScreen {
+        name: String,
+        share: bool,
     },
     CurrentPrompt,
     AnswerPrompt {
@@ -295,6 +300,10 @@ mod tests {
             Command::SetDisabled {
                 name: "a".into(),
                 disabled: true,
+            },
+            Command::SetShareScreen {
+                name: "a".into(),
+                share: true,
             },
             Command::CurrentPrompt,
             Command::AnswerPrompt { trust: true },

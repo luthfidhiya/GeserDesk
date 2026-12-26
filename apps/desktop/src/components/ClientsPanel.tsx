@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react'
+import { DriverHint } from '@/components/DriverPanel'
 import { Panel } from '@/components/Panel'
 import { PendingApprovals } from '@/components/PendingApprovals'
 import { RevokeButton } from '@/components/ScreenList'
 import { ScreenSwitch } from '@/components/ScreenSwitch'
+import { ShareScreenRow } from '@/components/ShareScreen'
 import { Badge } from '@/components/ui/badge'
 import { errorText, ipc } from '@/lib/ipc'
 import type { DeskSnapshot, Pending, TrustedClient } from '@/types'
@@ -64,11 +66,22 @@ export function ClientsPanel({ desk, refresh, onTrust, onDismiss, problem: answe
     }
   }
 
+  const setShare = async (name: string, share: boolean) => {
+    try {
+      await ipc.setShareScreen(name, share)
+      await Promise.all([load(), refresh()])
+    } catch (e) {
+      setProblem(`${t('Gagal', 'Failed')}: ${errorText(e)}`)
+    }
+  }
+
   const connected = new Set((desk?.screens ?? []).filter((s) => !s.local && s.connected).map((s) => s.name))
   const names = [...new Set([...(trusted ?? []).map((c) => c.name), ...connected])]
   // Off by the running server's word when there is one, else by the config file's.
   const isOff = (name: string) =>
     desk?.screens.find((s) => s.name === name)?.disabled ?? trusted?.find((c) => c.name === name)?.disabled ?? false
+  const mayWatch = (name: string) =>
+    desk?.screens.find((s) => s.name === name)?.share_screen ?? trusted?.find((c) => c.name === name)?.share_screen ?? false
   const monitors = (name: string) => desk?.screens.find((s) => s.name === name)?.monitors ?? []
   const fingerprint = (name: string) => trusted?.find((c) => c.name === name)?.fingerprint
   // Connected ones first, then by name.
@@ -120,10 +133,20 @@ export function ClientsPanel({ desk, refresh, onTrust, onDismiss, problem: answe
                     ? t(`Terhubung · ${monitors(name).length} monitor: ${sizes}`, `Connected · ${monitors(name).length} monitor(s): ${sizes}`)
                     : t('Tidak terhubung', 'Not connected')}
               </p>
+              {/* Without a certificate there is nobody to allow: the server refuses it then. */}
+              {fp && desk?.tls !== false && desk?.extra_monitor !== 'unsupported' && (
+                <ShareScreenRow
+                  name={name}
+                  allowed={mayWatch(name)}
+                  watching={desk?.screens.find((s) => s.name === name)?.watching ?? null}
+                  onChange={(share) => void setShare(name, share)}
+                />
+              )}
             </div>
           )
         })}
       </div>
+      {names.some(mayWatch) && <DriverHint />}
       {problem && (
         <p className="text-sm" style={{ color: 'var(--bad)' }}>
           {problem}

@@ -5,11 +5,13 @@
 //! * [`inject`] -- turn [`ServerMsg`](geserdesk_proto::ServerMsg) input events
 //!   into synthesized OS input. The [`InputSink`] trait is always available;
 //!   the real `enigo`-backed sink is behind the `inject` feature (M3).
+//! * [`video`]  -- receive the server's screen, for a front end to show.
 
 pub mod files;
 pub mod inject;
 pub mod net;
 pub mod trust_store;
+pub mod video;
 
 pub use inject::{has_built_in, resolve, InputSink, NullSink, Resolved};
 pub use net::{

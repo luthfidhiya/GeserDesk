@@ -9,5 +9,9 @@ fn main() {
     if geserdesk_app::daemon::wants_daemon(&args) {
         std::process::exit(geserdesk_app::daemon::run_cli(&args));
     }
+    // The same for the one thing that needs an administrator (see `commands/driver.rs`).
+    if let Some(job) = geserdesk_app::display_driver::Job::from_args(&args) {
+        std::process::exit(geserdesk_app::display_driver::run_cli(job));
+    }
     geserdesk_desktop_lib::run();
 }
