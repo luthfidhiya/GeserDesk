@@ -210,3 +210,24 @@ fn edge_helpers_are_consistent() {
         assert_eq!(e.opposite().opposite(), e);
     }
 }
+
+/// A variant is its place in the enum on the wire, so what 4.0 knew must stay where it
+/// was: a 4.0 machine reads these very bytes.
+#[test]
+fn what_version_4_0_knew_is_encoded_as_it_was() {
+    let client = |m: &ClientMsg| postcard::to_stdvec(m).unwrap();
+    let server = |m: &ServerMsg| postcard::to_stdvec(m).unwrap();
+    assert_eq!(client(&ClientMsg::KeepAlive), [6]);
+    assert_eq!(client(&ClientMsg::VideoKeyframe), [9]);
+    assert_eq!(server(&ServerMsg::Leave), [4]);
+    assert_eq!(server(&ServerMsg::KeepAlive), [13]);
+    assert_eq!(
+        server(&ServerMsg::VideoFrame {
+            seq: 1,
+            key: true,
+            delay_ms: 2,
+            data: vec![3]
+        }),
+        [15, 1, 1, 2, 1, 3]
+    );
+}
