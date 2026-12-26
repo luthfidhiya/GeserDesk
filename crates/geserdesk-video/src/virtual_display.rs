@@ -24,45 +24,24 @@ pub enum Support {
     Unsupported,
 }
 
-/// What is remembered between runs: who put the monitor on the desktop (to take it
-/// off if that program died), and where it stood (so it goes back there).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-struct Memory {
-    /// The process that has it on the desktop now; 0 for none.
-    pid: u32,
-    place: Option<Point>,
+/// Note in the file `memory` which process has the monitor on the desktop now (0 for
+/// none), so that it can be taken off if that program dies.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn note_holder(memory: &Path, pid: u32) {
+    if let Some(dir) = memory.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Err(e) = std::fs::write(memory, format!("{pid}\n")) {
+        tracing::warn!(error = %e, "could not remember the extra monitor");
+    }
 }
 
-impl Memory {
-    fn parse(text: &str) -> Self {
-        let mut n = text.split_whitespace();
-        let pid = n.next().and_then(|v| v.parse().ok()).unwrap_or(0);
-        let mut coordinate = || n.next().and_then(|v| v.parse().ok());
-        let place = coordinate()
-            .zip(coordinate())
-            .map(|(x, y)| Point::new(x, y));
-        Self { pid, place }
-    }
-
-    fn text(self) -> String {
-        match self.place {
-            Some(p) => format!("{} {} {}\n", self.pid, p.x, p.y),
-            None => format!("{}\n", self.pid),
-        }
-    }
-
-    fn load(path: &Path) -> Self {
-        std::fs::read_to_string(path).map_or_else(|_| Self::default(), |t| Self::parse(&t))
-    }
-
-    fn save(self, path: &Path) {
-        if let Some(dir) = path.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        if let Err(e) = std::fs::write(path, self.text()) {
-            tracing::warn!(error = %e, "could not remember the extra monitor");
-        }
-    }
+#[cfg_attr(not(windows), allow(dead_code))]
+fn holder(memory: &Path) -> u32 {
+    std::fs::read_to_string(memory)
+        .ok()
+        .and_then(|t| t.split_whitespace().next()?.parse().ok())
+        .unwrap_or(0)
 }
 
 /// The best of `modes` for a screen of size `want`: the same size, else the largest
@@ -81,11 +60,44 @@ fn best_mode(modes: &[(Size, u32)], want: Size) -> Option<(Size, u32)> {
         })
 }
 
-/// Where a new monitor goes when nobody has moved it yet: right of the others, its
-/// top level with the primary one's.
+/// How much of its side a monitor must share with its neighbour, at least.
 #[cfg_attr(not(windows), allow(dead_code))]
-fn beside(monitors: &[Rect]) -> Point {
-    Point::new(monitors.iter().map(|m| m.x + m.w).max().unwrap_or(0), 0)
+const SHARED_EDGE: i32 = 100;
+
+/// Where a new monitor of `size` goes: against one of the others, as near as it can be
+/// to `near` (where the computer it is on stands). Without that, right of them all.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn beside(monitors: &[Rect], size: Size, near: Option<Rect>) -> Point {
+    let right = Point::new(monitors.iter().map(|m| m.x + m.w).max().unwrap_or(0), 0);
+    let Some(near) = near else { return right };
+    // As `near` has it, but still along the side of the monitor it goes against.
+    let along = |want: i32, start: i32, len: i32, own: i32| {
+        let shared = SHARED_EDGE.min(len).min(own);
+        want.clamp(start - own + shared, start + len - shared)
+    };
+    let overlaps = |a: &Rect, b: &Rect| {
+        a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+    };
+    let middle = |r: &Rect| (i64::from(2 * r.x + r.w), i64::from(2 * r.y + r.h));
+    monitors
+        .iter()
+        .flat_map(|m| {
+            let x = along(near.x, m.x, m.w, size.w);
+            let y = along(near.y, m.y, m.h, size.h);
+            [
+                (m.x + m.w, y),
+                (m.x - size.w, y),
+                (x, m.y + m.h),
+                (x, m.y - size.h),
+            ]
+        })
+        .map(|(x, y)| Rect::new(x, y, size.w, size.h))
+        .filter(|r| !monitors.iter().any(|m| overlaps(r, m)))
+        .min_by_key(|r| {
+            let (a, b) = (middle(r), middle(&near));
+            (a.0 - b.0).pow(2) + (a.1 - b.1).pow(2)
+        })
+        .map_or(right, |r| Point::new(r.x, r.y))
 }
 
 /// The extra monitor, on the desktop for as long as this lives.
@@ -107,7 +119,12 @@ mod system {
         Support::Unsupported
     }
 
-    pub fn attach(_: Size, _: &[Rect], _: &Path) -> Result<VirtualDisplay, VideoError> {
+    pub fn attach(
+        _: Size,
+        _: &[Rect],
+        _: Option<Rect>,
+        _: &Path,
+    ) -> Result<VirtualDisplay, VideoError> {
         Err(VideoError::Unsupported)
     }
 
@@ -239,6 +256,7 @@ mod system {
     pub fn attach(
         want: Size,
         monitors: &[Rect],
+        near: Option<Rect>,
         memory: &Path,
     ) -> Result<VirtualDisplay, VideoError> {
         if !there() {
@@ -256,19 +274,14 @@ mod system {
                 memory: memory.to_path_buf(),
             }
         } else {
-            let past = Memory::load(memory);
-            let at = past.place.unwrap_or_else(|| beside(monitors));
+            let at = |size| beside(monitors, size, near);
             // Written before the change, so one that half worked is found again.
-            Memory {
-                pid: std::process::id(),
-                ..past
-            }
-            .save(memory);
+            note_holder(memory, std::process::id());
             let device = match topology::join(at, mode) {
                 Ok(device) => device,
                 Err(e) => {
                     if topology::take_off(None).is_ok() {
-                        Memory { pid: 0, ..past }.save(memory);
+                        note_holder(memory, 0);
                     }
                     return Err(e);
                 }
@@ -331,8 +344,8 @@ mod system {
     }
 
     pub fn recover(memory: &Path) {
-        let past = Memory::load(memory);
-        if past.pid == 0 || alive(past.pid) {
+        let pid = holder(memory);
+        if pid == 0 || alive(pid) {
             return;
         }
         match topology::take_off(None) {
@@ -343,7 +356,7 @@ mod system {
                 return;
             }
         }
-        Memory { pid: 0, ..past }.save(memory);
+        note_holder(memory, 0);
     }
 
     impl VirtualDisplay {
@@ -358,16 +371,10 @@ mod system {
             if !self.ours {
                 return;
             }
-            let place = self.place().map(|r| Point::new(r.x, r.y));
             match topology::take_off(Some(&self.device)) {
                 Ok(_) => {
                     info!("the extra monitor is off the desktop");
-                    let past = Memory::load(&self.memory);
-                    Memory {
-                        pid: 0,
-                        place: place.or(past.place),
-                    }
-                    .save(&self.memory);
+                    note_holder(&self.memory, 0);
                 }
                 Err(e) => warn!(error = %e, "could not take off the extra monitor"),
             }
@@ -396,9 +403,15 @@ pub use system::support;
 
 impl VirtualDisplay {
     /// Put the extra monitor on the desktop, as close to `want` as the driver offers.
-    /// `monitors` are the ones there now; `memory` is a file of ours (see [`recover`]).
-    pub fn attach(want: Size, monitors: &[Rect], memory: &Path) -> Result<Self, VideoError> {
-        system::attach(want, monitors, memory)
+    /// `monitors` are the ones there now, and it goes among them as near as it can to
+    /// `near`; `memory` is a file of ours (see [`recover`]).
+    pub fn attach(
+        want: Size,
+        monitors: &[Rect],
+        near: Option<Rect>,
+        memory: &Path,
+    ) -> Result<Self, VideoError> {
+        system::attach(want, monitors, near, memory)
     }
 }
 
@@ -441,21 +454,40 @@ mod tests {
             Rect::new(0, 0, 1920, 1080),
             Rect::new(1920, -200, 2560, 1440),
         ];
-        assert_eq!(beside(&desk), Point::new(4480, 0));
-        assert_eq!(beside(&[]), Point::new(0, 0));
+        let size = Size::new(1920, 1080);
+        assert_eq!(beside(&desk, size, None), Point::new(4480, 0));
+        assert_eq!(beside(&[], size, None), Point::new(0, 0));
     }
 
     #[test]
-    fn the_memory_survives_a_round_trip_and_nonsense() {
-        for m in [
-            Memory::default(),
-            Memory {
-                pid: 42,
-                place: Some(Point::new(-1920, 30)),
-            },
-        ] {
-            assert_eq!(Memory::parse(&m.text()), m);
-        }
-        assert_eq!(Memory::parse("what 1"), Memory::default());
+    fn a_new_monitor_goes_where_its_computer_stands() {
+        let desk = [Rect::new(0, 0, 1920, 1080)];
+        let size = Size::new(1920, 1080);
+        let at = |x, y| beside(&desk, size, Some(Rect::new(x, y, 1920, 1080)));
+        assert_eq!(at(-1920, 0), Point::new(-1920, 0), "exactly there");
+        assert_eq!(at(1920, 720), Point::new(1920, 720), "and lower");
+        assert_eq!(at(0, -1080), Point::new(0, -1080), "above");
+        // Away from the others, or over them: Windows wants it against one.
+        assert_eq!(at(-3000, 40), Point::new(-1920, 40));
+        assert_eq!(at(1920, 5000), Point::new(1820, 1080));
+        assert_eq!(at(300, 0), Point::new(300, 1080));
+
+        // The place left of the second monitor is taken by the first.
+        let two = [desk[0], Rect::new(1920, 0, 1920, 1080)];
+        let near = Rect::new(1000, 100, 1920, 1080);
+        assert_eq!(beside(&two, size, Some(near)), Point::new(1000, 1080));
+    }
+
+    #[test]
+    fn who_has_the_monitor_is_remembered() {
+        let file = std::env::temp_dir().join(format!("geserdesk-holder-{}", std::process::id()));
+        assert_eq!(holder(&file), 0, "no file yet");
+        note_holder(&file, 42);
+        assert_eq!(holder(&file), 42);
+        std::fs::write(&file, "7 -1920 30").unwrap(); // as it was written before
+        assert_eq!(holder(&file), 7);
+        std::fs::write(&file, "what").unwrap();
+        assert_eq!(holder(&file), 0);
+        let _ = std::fs::remove_file(&file);
     }
 }

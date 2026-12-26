@@ -30,8 +30,11 @@ export function LayoutEditor({ desk, refresh, onBusy }: Props) {
   const [typing, setTyping] = useState(false)
 
   // Machines that are running now, and ones turned off (so they can be turned on again): no
-  // stand-ins for ones that never connected.
-  const screens = useMemo(() => desk.screens.filter((s) => s.connected || s.disabled), [desk])
+  // stand-ins for ones that never connected. One that is an extra monitor is there as that monitor.
+  const screens = useMemo(
+    () => desk.screens.filter((s) => (s.connected || s.disabled) && s.watching?.mode !== 'extend'),
+    [desk],
+  )
 
   useEffect(() => onBusy(dragging || typing), [dragging, typing, onBusy])
 
@@ -169,6 +172,7 @@ export function LayoutEditor({ desk, refresh, onBusy }: Props) {
               draft={draft}
               selected={selected}
               bad={bad}
+              extra={desk.extra}
               onSelect={setSelected}
               onMove={move}
               onResize={resize}
@@ -191,6 +195,7 @@ export function LayoutEditor({ desk, refresh, onBusy }: Props) {
           </div>
           <ScreenList
             screens={screens}
+            extra={desk.extra}
             draft={draft}
             selected={selected}
             onSelect={setSelected}

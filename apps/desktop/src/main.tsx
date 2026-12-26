@@ -1,11 +1,11 @@
-import { StrictMode, useEffect, type ReactNode } from 'react'
+import { StrictMode, useEffect, useState, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import App from './App'
 import TransferPopup from './TransferPopup'
 import AdvancedWindow from './windows/AdvancedWindow'
 import { useSettings } from './hooks/useSettings'
 import { LangProvider, pick, setCurrentLang, type Lang } from './lib/i18n'
-import { ipc } from './lib/ipc'
+import { EVENTS, ipc, on } from './lib/ipc'
 import { openClients, openDriver } from './lib/panels'
 import Frame, { type Menu } from './windows/Frame'
 import ClipboardWindow from './windows/ClipboardWindow'
@@ -13,6 +13,7 @@ import KeysWindow from './windows/KeysWindow'
 import LogWindow from './windows/LogWindow'
 import ScreenWindow from './windows/ScreenWindow'
 import TerminalWindow from './windows/TerminalWindow'
+import type { DaemonInfo, Mode } from './types'
 import './index.css'
 
 // Until the saved theme loads, follow the system so the first paint is not the wrong colour
@@ -33,7 +34,7 @@ const tools = {
 } as const
 
 /** The menus of the main window's title bar, in the window's language. */
-function mainMenus(lang: Lang, setLang: (l: Lang) => void): Menu[] {
+function mainMenus(lang: Lang, setLang: (l: Lang) => void, mode: Mode | undefined): Menu[] {
   const t = (id: string, en: string) => pick(lang, id, en)
   const mark = (l: Lang) => (lang === l ? '✓ ' : '\u2003')
   return [
@@ -44,12 +45,23 @@ function mainMenus(lang: Lang, setLang: (l: Lang) => void): Menu[] {
         { label: t('Tombol khusus', 'Special keys'), run: () => void ipc.openTool('keys') },
         { label: 'Clipboard', run: () => void ipc.openTool('clipboard') },
         { label: t('Daftar client', 'Clients'), run: openClients },
-        { label: t('Monitor nirkabel', 'Wireless monitor'), run: () => void ipc.openTool('screen') },
         { label: t('Driver monitor', 'Monitor driver'), run: openDriver },
         { label: 'Terminal', run: () => void ipc.openTool('terminal') },
         { label: 'Log', run: () => void ipc.openTool('log') },
       ],
     },
+    // A client starts it; what it shows is chosen at the server, which has its own bar for that.
+    ...(mode === 'client'
+      ? [
+          {
+            label: t('Monitor nirkabel', 'Wireless monitor'),
+            items: [
+              { label: t('Mulai', 'Start'), run: () => void ipc.openTool('screen') },
+              { label: t('Hentikan', 'Stop'), run: () => void ipc.closeTool('screen') },
+            ],
+          },
+        ]
+      : []),
     {
       label: t('Bahasa', 'Language'),
       items: [
@@ -59,6 +71,22 @@ function mainMenus(lang: Lang, setLang: (l: Lang) => void): Menu[] {
     },
     { label: t('Bantuan', 'Help'), items: [{ label: t('Tentang GeserDesk', 'About GeserDesk'), run: () => void ipc.showAbout() }] },
   ]
+}
+
+/** The main window with its title bar; the menus follow what this computer is. */
+function MainWindow({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
+  const { settings } = useSettings()
+  const [daemon, setDaemon] = useState<DaemonInfo | null>(null)
+  const [chosen, setChosen] = useState<Mode | null>(null)
+  useEffect(() => {
+    void ipc.daemonInfo().then(setDaemon)
+    return on<DaemonInfo | null>(EVENTS.daemon, setDaemon)
+  }, [])
+  return (
+    <Frame menus={mainMenus(lang, setLang, daemon?.mode ?? chosen ?? settings?.mode)}>
+      <App onMode={setChosen} />
+    </Frame>
+  )
 }
 
 /** Every page speaks the saved language, and follows it when another window changes it. */
@@ -88,11 +116,7 @@ const Root = page
     ? () => <Localized>{() => <TransferPopup />}</Localized>
     : () => (
         <Localized>
-          {(lang, setLang) => (
-            <Frame menus={mainMenus(lang, setLang)}>
-              <App />
-            </Frame>
-          )}
+          {(lang, setLang) => <MainWindow lang={lang} setLang={setLang} />}
         </Localized>
       )
 

@@ -4,8 +4,8 @@ import { ThemeToggle } from '@/components/ThemeToggle'
 import { ApprovalsPanel } from '@/components/ApprovalsPanel'
 import { ClientsPanel } from '@/components/ClientsPanel'
 import { DriverPanel } from '@/components/DriverPanel'
+import { ScreenRequest, WirelessBar } from '@/components/WirelessBar'
 import { TrustServerDialog } from '@/components/TrustServerDialog'
-import { Button } from '@/components/ui/button'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { useDesk } from '@/hooks/useDesk'
@@ -14,12 +14,13 @@ import { useSettings } from '@/hooks/useSettings'
 import { useTheme } from '@/hooks/useTheme'
 import { errorText, EVENTS, ipc, on } from '@/lib/ipc'
 import { useT } from '@/lib/i18n'
-import { openClients, onOpenClients, onOpenDriver } from '@/lib/panels'
+import { onOpenClients, onOpenDriver } from '@/lib/panels'
 import type { Mode, Tab } from '@/types'
 import { ControlView } from '@/views/ControlView'
 import { LayoutView } from '@/views/LayoutView'
 
-export default function App() {
+/** `onMode` is told when the person switches between client and server. */
+export default function App({ onMode }: { onMode: (mode: Mode) => void }) {
   const { settings, update } = useSettings()
   const session = useSession()
   const t = useT()
@@ -37,11 +38,13 @@ export default function App() {
   useEffect(() => on<null>(EVENTS.approvals, () => void refresh().then(() => setApprovalsOpen(true))), [refresh])
   // The panel asked for, one at a time: from the Alat menu or a button. A request that comes in
   // takes its place.
-  const [panel, setPanel] = useState<'clients' | 'driver' | null>(null)
+  const [panel, setPanel] = useState<'clients' | 'driver' | 'screen' | null>(null)
   useEffect(() => onOpenClients(() => setPanel('clients')), [])
   useEffect(() => onOpenDriver(() => setPanel('driver')), [])
+  // A client asking to be a wireless monitor.
+  useEffect(() => on<null>(EVENTS.screenAsked, () => void refresh().then(() => setPanel('screen'))), [refresh])
   const pending = desk?.pending ?? []
-  const watching = (desk?.screens ?? []).filter((s) => s.watching).map((s) => s.name)
+  const asking = desk?.screens.find((s) => s.asking)
   const showApprovals = approvalsOpen && pending.length > 0
   const shownPanel = showApprovals ? null : panel
   const answer = async (action: () => Promise<void>) => {
@@ -73,6 +76,7 @@ export default function App() {
             onValueChange={(m) => {
               session.setProblem(null)
               setTab('control')
+              onMode(m as Mode)
               update((s) => ({ ...s, mode: m as Mode }))
             }}
           >
@@ -106,16 +110,7 @@ export default function App() {
           </Tabs>
         )}
 
-        {watching.length > 0 && (
-          <div className="flex items-center gap-3 rounded-lg border px-3 py-2 text-sm" style={{ borderColor: 'var(--warn)', color: 'var(--warn)' }}>
-            <span className="flex-1">
-              {t(`Layar komputer ini sedang tampil di ${watching.join(', ')}.`, `This computer's screen is being shown on ${watching.join(', ')}.`)}
-            </span>
-            <Button variant="outline" size="sm" onClick={openClients}>
-              {t('Atur', 'Manage')}
-            </Button>
-          </div>
-        )}
+        {desk && <WirelessBar desk={desk} refresh={refresh} onAnswer={() => setPanel('screen')} />}
 
         <main className="min-h-0 flex-1">
           {shownTab === 'control' ? (
@@ -146,9 +141,12 @@ export default function App() {
           onClose={() => setPanel(null)}
         />
       )}
+      {shownPanel === 'screen' && desk && asking && (
+        <ScreenRequest key={asking.name} desk={desk} screen={asking} refresh={refresh} onClose={() => setPanel(null)} />
+      )}
       {shownPanel === 'driver' && (
         <DriverPanel
-          busy={desk?.screens.some((s) => s.watching === 'extend') ?? false}
+          busy={desk?.screens.some((s) => s.watching?.mode === 'extend') ?? false}
           onChanged={() => void refresh()}
           onClose={() => setPanel(null)}
         />

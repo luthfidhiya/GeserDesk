@@ -252,9 +252,19 @@ impl Service {
                     .map(|()| Reply::Done)
                     .map_err(|e| e.to_string())
             }
-            Command::SetShareScreen { name, share } => {
+            Command::SetShare { name, share } => {
                 let desk = self.session.desk().ok_or("server belum berjalan")?;
-                desk.set_share_screen(&name, share)
+                desk.set_share(&name, share)
+                    .map(|()| Reply::Done)
+                    .map_err(|e| e.to_string())
+            }
+            Command::ShowScreen {
+                name,
+                choice,
+                remember,
+            } => {
+                let desk = self.session.desk().ok_or("server belum berjalan")?;
+                desk.show_screen(&name, choice, remember)
                     .map(|()| Reply::Done)
                     .map_err(|e| e.to_string())
             }
@@ -286,6 +296,7 @@ impl Service {
                     log: self.log.subscribe(),
                     transfer: self.session.subscribe_transfers(),
                     requests: self.session.subscribe_requests(),
+                    screens: self.session.subscribe_screen_requests(),
                 };
                 // Changes from now on only; the controller asks for the current state itself.
                 s.status.borrow_and_update();
@@ -323,6 +334,7 @@ struct Subscriptions {
     log: broadcast::Receiver<LogLine>,
     transfer: broadcast::Receiver<crate::transfer::TransferProgress>,
     requests: broadcast::Receiver<ClientRequest>,
+    screens: broadcast::Receiver<String>,
 }
 
 /// The next event for a subscribed connection; never ready when not subscribed.
@@ -354,6 +366,11 @@ async fn next_event(subs: &mut Option<Subscriptions>) -> Event {
             },
             request = s.requests.recv() => match request {
                 Ok(r) => return Event::ClientRequest(r),
+                Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(broadcast::error::RecvError::Closed) => return pending().await,
+            },
+            request = s.screens.recv() => match request {
+                Ok(name) => return Event::ScreenRequest(name),
                 Err(broadcast::error::RecvError::Lagged(_)) => continue,
                 Err(broadcast::error::RecvError::Closed) => return pending().await,
             },

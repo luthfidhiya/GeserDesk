@@ -13,7 +13,7 @@ use crate::version::Version;
 /// The first version that knows these messages.
 pub const VIDEO_SINCE: Version = Version { major: 4, minor: 1 };
 
-/// What the client wants to show.
+/// What a client shows; chosen at the server.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum VideoMode {
@@ -26,7 +26,10 @@ pub enum VideoMode {
 /// Why the server does not share its screen: the texts of
 /// [`crate::ServerMsg::Rejected`] on a video connection, which a front end translates.
 pub mod refusal {
-    pub const NOT_ALLOWED: &str = "the server has not allowed this computer to see its screen";
+    pub const NOT_ALLOWED: &str = "the server does not let this computer see its screen";
+    pub const DENIED: &str = "the person at the server said no";
+    pub const NO_ANSWER: &str = "nobody answered at the server";
+    pub const STOPPED: &str = "stopped from the server";
     pub const NOT_CONNECTED: &str = "connect this computer to the server first";
     pub const NOT_TRUSTED: &str = "the server does not trust this computer";
     pub const NO_TLS: &str = "the server runs without encryption, so it does not share its screen";

@@ -138,10 +138,13 @@ pub fn on_the_desktop() -> Result<Option<String>, VideoError> {
         .and_then(device_of))
 }
 
-/// Make a monitor of the driver part of the desktop, with its corner at `at`. `mode`
-/// chooses the size and the rate for the device it is given. The other monitors stay as
+/// Make a monitor of the driver part of the desktop, with its corner where `at`
+/// says. `mode` chooses the size and the rate for the device it is given. The other monitors stay as
 /// they are.
-pub fn join(at: Point, mode: impl Fn(&str) -> (Size, u32)) -> Result<String, VideoError> {
+pub fn join(
+    at: impl Fn(Size) -> Point,
+    mode: impl Fn(&str) -> (Size, u32),
+) -> Result<String, VideoError> {
     // Windows likes to let a new monitor duplicate the first one, and offers no other
     // use of it until that ends.
     take_off(None)?;
@@ -152,6 +155,7 @@ pub fn join(at: Point, mode: impl Fn(&str) -> (Size, u32)) -> Result<String, Vid
         .find_map(|p| device_of(&p).map(|d| (p, d)))
         .ok_or(VideoError::NoMonitor)?;
     let (size, hz) = mode(&device);
+    let at = at(size);
     let (mut paths, mut modes) = query(QDC_ONLY_ACTIVE_PATHS)?;
 
     new.flags |= DISPLAYCONFIG_PATH_ACTIVE;

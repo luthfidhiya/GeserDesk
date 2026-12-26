@@ -1,6 +1,9 @@
 import { useRef, useState } from 'react'
 import { deskRects, isStretched, resized, snap, union, type Grip } from '@/lib/geometry'
-import type { Draft, Placement, Point, Rect, Screen } from '@/types'
+import { useT } from '@/lib/i18n'
+import type { DeskSnapshot, Draft, Placement, Point, Rect, Screen } from '@/types'
+
+const sameRect = (a: Rect, b: Rect) => a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h
 
 export const screenColor = (i: number) => `var(--c${i % 6})`
 
@@ -9,6 +12,8 @@ interface Props {
   draft: Draft
   selected: string | null
   bad: Set<string>
+  /** The monitor of the server's that is a client. */
+  extra: DeskSnapshot['extra']
   onSelect: (name: string) => void
   onMove: (name: string, to: Point) => void
   onResize: (name: string, to: Placement) => void
@@ -39,7 +44,8 @@ const GRIPS: { grip: Grip; cursor: string }[] = [
 ]
 
 /** The desk: every machine's monitors as boxes you can drag, and stretch by their sides. */
-export function ScreenStage({ screens, draft, selected, bad, onSelect, onMove, onResize, onDragging }: Props) {
+export function ScreenStage({ screens, draft, selected, bad, extra, onSelect, onMove, onResize, onDragging }: Props) {
+  const t = useT()
   const svg = useRef<SVGSVGElement>(null)
   const [drag, setDrag] = useState<Drag | null>(null)
 
@@ -110,13 +116,15 @@ export function ScreenStage({ screens, draft, selected, bad, onSelect, onMove, o
       {screens.map((s, i) => {
         const color = bad.has(s.name) ? 'var(--bad)' : screenColor(i)
         const rects = deskRects(s, draft[s.name])
-        const first = rects[0]
+        // The machine's name goes on its own monitor, not on the one a client is.
+        const isExtra = (k: number) => s.local && extra !== null && sameRect(s.monitors[k], extra.place)
+        const first = rects.find((_, k) => !isExtra(k)) ?? rects[0]
         const stretched = isStretched(s, draft[s.name])
         return (
           <g
             key={s.name}
             className="cursor-grab"
-            opacity={s.connected && !s.disabled ? 1 : 0.55}
+            opacity={s.connected && !s.disabled && !s.watching ? 1 : 0.55}
             onPointerDown={(ev) => {
               ev.preventDefault()
               svg.current!.setPointerCapture(ev.pointerId)
@@ -129,7 +137,8 @@ export function ScreenStage({ screens, draft, selected, bad, onSelect, onMove, o
               <g key={k}>
                 <rect
                   x={m.x} y={m.y} width={m.w} height={m.h} rx={fs / 3}
-                  fill={color} fillOpacity={0.25} stroke={color}
+                  fill={isExtra(k) ? 'var(--warn)' : color} fillOpacity={0.25} stroke={isExtra(k) ? 'var(--warn)' : color}
+                  strokeDasharray={isExtra(k) ? '6 4' : undefined}
                   strokeWidth={s.name === selected ? 3 : 1.5}
                   vectorEffect="non-scaling-stroke"
                 />
@@ -138,11 +147,26 @@ export function ScreenStage({ screens, draft, selected, bad, onSelect, onMove, o
                   {stretched && k === 0 ? ` → ${m.w}×${m.h}` : ''}
                   {s.monitors.length > 1 ? ` · #${k + 1}` : ''}
                 </text>
+                {isExtra(k) && (
+                  <>
+                    <text x={m.x + fs * 0.6} y={m.y + fs * 1.5} fontSize={fs * 1.15} fontWeight={600} fill="var(--foreground)" pointerEvents="none">
+                      {extra?.client}
+                    </text>
+                    <text x={m.x + fs * 0.6} y={m.y + fs * 2.6} fontSize={fs * 0.8} fill="var(--foreground)" pointerEvents="none">
+                      {t('monitor tambahan', 'extra monitor')}
+                    </text>
+                  </>
+                )}
               </g>
             ))}
             <text x={first.x + fs * 0.6} y={first.y + fs * 1.5} fontSize={fs * 1.15} fontWeight={600} fill="var(--foreground)" pointerEvents="none">
               {s.name + (s.local ? ' (server)' : '')}
             </text>
+            {s.watching && (
+              <text x={first.x + fs * 0.6} y={first.y + fs * 2.6} fontSize={fs * 0.8} fill="var(--foreground)" pointerEvents="none">
+                {t('sedang mencerminkan', 'mirroring now')}
+              </text>
+            )}
           </g>
         )
       })}

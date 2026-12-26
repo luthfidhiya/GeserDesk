@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { ipc } from '@/lib/ipc'
 import { FrameCounter, Player, unpack } from '@/lib/video'
-import type { Rect, ScreenWord, VideoMode } from '@/types'
+import type { ScreenWord } from '@/types'
 
 /** How long to wait before asking again after the connection broke. */
 const RETRY_MS = 2000
@@ -10,6 +10,8 @@ export type ScreenState =
   | { kind: 'idle' }
   /** Asked for; `why` when it is being tried again. */
   | { kind: 'waiting'; why: string | null }
+  /** The person at the server is choosing. */
+  | { kind: 'asking' }
   | { kind: 'showing' }
   | { kind: 'failed'; why: string }
 
@@ -18,17 +20,15 @@ export interface ScreenStats {
   delayMs: number
 }
 
-/** The server's screen, drawn on `canvas` from `start` until `stop`. */
+/** The server's screen, drawn on `canvas` from `start` until the page goes away. */
 export function useScreen(canvas: RefObject<HTMLCanvasElement | null>) {
   const [state, setState] = useState<ScreenState>({ kind: 'idle' })
-  const [monitors, setMonitors] = useState<Rect[]>([])
-  const [monitor, setMonitor] = useState(0)
   const [stats, setStats] = useState<ScreenStats>({ fps: 0, delayMs: 0 })
   /** Undoes the showing now; what arrives for an earlier one is ignored. */
   const end = useRef<() => void>(() => {})
 
   const start = useCallback(
-    (mode: VideoMode, wanted: number | null) => {
+    () => {
       end.current()
       const target = canvas.current
       if (!target) return
@@ -68,10 +68,10 @@ export function useScreen(canvas: RefObject<HTMLCanvasElement | null>) {
             const picture = unpack(message)
             delayMs = picture.delayMs
             mine.show(picture)
+          } else if (message.kind === 'asking') {
+            setState({ kind: 'asking' })
           } else if (message.kind === 'start') {
             mine.start(message.size)
-            setMonitors(message.monitors)
-            setMonitor(message.monitor)
             setState({ kind: 'showing' })
           } else {
             mine.close()
@@ -81,7 +81,7 @@ export function useScreen(canvas: RefObject<HTMLCanvasElement | null>) {
             retry = window.setTimeout(connect, RETRY_MS)
           }
         }
-        id = ipc.screenStart(mode, wanted, hear)
+        id = ipc.screenStart(hear)
         id.catch((e) => !over && fail(String(e)))
       }
 
@@ -93,13 +93,7 @@ export function useScreen(canvas: RefObject<HTMLCanvasElement | null>) {
     [canvas],
   )
 
-  const stop = useCallback(() => {
-    end.current()
-    void ipc.screenStop()
-    setState({ kind: 'idle' })
-  }, [])
-
   useEffect(() => () => end.current(), [])
 
-  return { state, monitors, monitor, stats, start, stop }
+  return { state, stats, start }
 }

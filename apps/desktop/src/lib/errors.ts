@@ -46,7 +46,11 @@ const KNOWN: [RegExp, Words, Words][] = [
   [/: use ignore, keysym:0x\.\.\., vk:0x\.\.\. or action:name/, () => ': pakai ignore, keysym:0x..., vk:0x... atau action:nama', () => ': use ignore, keysym:0x..., vk:0x... or action:name'],
   [/: not a received copy/, () => ': bukan salinan yang diterima', () => ': not a received copy'],
   // Why the server does not share its screen (crates/geserdesk-proto/src/video.rs).
-  [/the server has not allowed this computer to see its screen/, () => 'server belum mengizinkan komputer ini menampilkan layarnya (di server: Alat, Daftar client)', () => 'the server has not allowed this computer to show its screen (on the server: Tools, Clients)'],
+  [/the server does not let this computer see its screen/, () => 'server menolak komputer ini menjadi monitor nirkabel (di server: Alat, Daftar client)', () => 'the server does not let this computer be a wireless monitor (on the server: Tools, Clients)'],
+  [/the person at the server said no/, () => 'permintaan ditolak di server', () => 'the person at the server said no'],
+  [/nobody answered at the server/, () => 'tidak ada yang menjawab di server', () => 'nobody answered at the server'],
+  [/stopped from the server/, () => 'dihentikan dari server', () => 'stopped from the server'],
+  [/^(.+) tidak sedang meminta atau menampilkan layar ini$/, (n) => `${n} tidak sedang meminta atau menampilkan layar ini`, (n) => `${n} neither asks for this screen nor shows it`],
   [/connect this computer to the server first/, () => 'sambungkan dulu komputer ini ke server sebagai client', () => 'connect this computer to the server as a client first'],
   [/the server does not trust this computer/, () => 'server belum mempercayai komputer ini', () => 'the server does not trust this computer'],
   [/the server runs without encryption, so it does not share its screen/, () => 'server berjalan tanpa enkripsi, jadi layarnya tidak dibagikan', () => 'the server runs without encryption, so it does not share its screen'],

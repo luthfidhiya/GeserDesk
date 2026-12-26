@@ -8,10 +8,11 @@
 use std::sync::Arc;
 
 use geserdesk_client::video::{watch as watch_server, worth_retrying, VideoConfig};
-pub use geserdesk_client::video::{Order, VideoEvent, Wish};
+pub use geserdesk_client::video::{Order, VideoEvent};
 use geserdesk_client::{
     ClientTls, ConnectError, KnownServers, ServerTrust, DEFAULT_HANDSHAKE_TIMEOUT,
 };
+use geserdesk_proto::Size;
 pub use geserdesk_proto::VideoMode;
 use geserdesk_tls::{Fingerprint, Identity};
 use tokio::sync::mpsc;
@@ -80,22 +81,21 @@ fn config(opts: &ClientOptions) -> Result<VideoConfig, String> {
     })
 }
 
-/// Show the screen of the server `opts` names until `orders` is closed, or it ends.
+/// Ask the server `opts` names for its screen, for one of `size` here, and take it until `orders` is closed, or it ends.
 pub async fn watch(
     opts: &ClientOptions,
-    wish: Wish,
+    size: Size,
     orders: mpsc::UnboundedReceiver<Order>,
     on_event: impl FnMut(VideoEvent) + Send,
 ) -> Result<(), Ended> {
     let config = config(opts).map_err(|why| Ended { why, retry: false })?;
-    Ok(watch_server(&config, wish, orders, on_event).await?)
+    Ok(watch_server(&config, size, orders, on_event).await?)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use geserdesk_proto::video::refusal;
-    use geserdesk_proto::Size;
 
     #[tokio::test]
     async fn a_server_never_met_is_not_even_contacted() {
@@ -109,13 +109,9 @@ mod tests {
             identity_dir: Some(dir.clone()),
             ..ClientOptions::default()
         };
-        let wish = Wish {
-            mode: VideoMode::Mirror,
-            monitor: None,
-            size: Size::new(1920, 1080),
-        };
+        let size = Size::new(1920, 1080);
         let (_orders, rx) = mpsc::unbounded_channel();
-        let ended = watch(&opts, wish, rx, |_| {}).await.unwrap_err();
+        let ended = watch(&opts, size, rx, |_| {}).await.unwrap_err();
         assert_eq!(ended.why, refusal::NOT_CONNECTED);
         assert!(ended.retry);
         let _ = std::fs::remove_dir_all(&dir);

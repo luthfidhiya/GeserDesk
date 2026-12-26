@@ -11,13 +11,14 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use geserdesk_proto::{CloseReason, Point, Rect, Size};
+use geserdesk_proto::{CloseReason, Point, Rect, Size, VideoMode};
 use serde::{Deserialize, Serialize};
 use tracing::{info, warn};
 
 use crate::desk::{desk_size, effective_origins, Frame, DEFAULT_SIZE};
 use crate::hub::Hub;
 use crate::layout::{valid_screen_name, Layout};
+use crate::video::{Choice, ExtraSupport, ExtraView, Share};
 
 /// Largest coordinate accepted, to keep arithmetic far from overflow.
 const MAX_COORD: i32 = 1_000_000;
@@ -60,12 +61,15 @@ pub struct ScreenView {
     pub trusted_fingerprint: Option<String>,
     /// Turned off: nothing connects as this screen until it is turned on again.
     pub disabled: bool,
-    /// May show this server's screen.
+    /// What it gets when it asks to show this server's screen.
     #[serde(default)]
-    pub share_screen: bool,
-    /// Shows it now, and how.
+    pub share: Share,
+    /// It asks now, and the person here must choose.
     #[serde(default)]
-    pub watching: Option<geserdesk_proto::VideoMode>,
+    pub asking: bool,
+    /// What it shows now.
+    #[serde(default)]
+    pub watching: Option<Choice>,
 }
 
 /// A client that connected but is not trusted yet.
@@ -93,7 +97,10 @@ pub struct DeskSnapshot {
     pub pending: Vec<PendingView>,
     /// Whether a client can be an extra monitor of this server.
     #[serde(default)]
-    pub extra_monitor: crate::video::ExtraSupport,
+    pub extra_monitor: ExtraSupport,
+    /// The one that is there now, which is also among the local screen's monitors.
+    #[serde(default)]
+    pub extra: Option<ExtraView>,
 }
 
 /// Why a change was refused or could not be saved.
@@ -117,6 +124,8 @@ pub enum AdminError {
     NotTrusted,
     #[error("layar sendiri tidak bisa dinonaktifkan")]
     LocalScreen,
+    #[error("{0} tidak sedang meminta atau menampilkan layar ini")]
+    NotWatching(String),
     #[error("gagal menyimpan config: {0}")]
     Save(String),
 }
@@ -131,7 +140,7 @@ impl DeskState {
         positions: BTreeMap<String, Point>,
         tls: Option<Arc<crate::net::TlsContext>>,
     ) -> Arc<Self> {
-        Arc::new(Self {
+        let desk = Arc::new(Self {
             tls,
             hub,
             config_path,
@@ -141,7 +150,9 @@ impl DeskState {
             positions: Mutex::new(positions),
             sizes: Mutex::new(BTreeMap::new()),
             known: Mutex::new(HashMap::new()),
-        })
+        });
+        desk.hub.video.set_desk(&desk);
+        desk
     }
 
     /// Start from the desk sizes the config holds.
@@ -213,7 +224,8 @@ impl DeskState {
                         .as_ref()
                         .and_then(|t| t.get(n).map(|f| f.to_string())),
                     disabled: self.hub.is_disabled(n),
-                    share_screen: self.hub.video.is_allowed(n),
+                    share: self.hub.video.share(n),
+                    asking: self.hub.video.is_asking(n),
                     watching: self.hub.video.watching(n),
                 }
             })
@@ -245,6 +257,7 @@ impl DeskState {
             server_fingerprint: self.tls.as_ref().map(|t| t.fingerprint.to_string()),
             pending,
             extra_monitor: self.hub.video.extra_support(),
+            extra: self.hub.video.extra(),
         }
     }
 
@@ -325,10 +338,11 @@ impl DeskState {
         // No two machines may occupy the same desk pixels: the cursor would
         // have two places to go. Only machines that are connected count: the
         // others are not shown, and a stand-in for one that never connected
-        // must not block a layout.
+        // must not block a layout. Nor must one that is a monitor of this machine
+        // now: the cursor goes to that monitor, which may well be in its place.
         let desk: Vec<(&str, Vec<Rect>)> = views
             .iter()
-            .filter(|v| v.connected)
+            .filter(|v| v.connected && v.watching.is_none_or(|c| c.mode != VideoMode::Extend))
             .map(|v| {
                 let frame = Frame::new(
                     next[&v.name],
@@ -423,16 +437,53 @@ impl DeskState {
         Ok(())
     }
 
-    /// Let a client show this machine's screen, or stop it at once, and remember it in
-    /// the config.
-    pub fn set_share_screen(&self, name: &str, share: bool) -> Result<(), AdminError> {
+    /// Decide what a client gets when it asks to show this machine's screen, and remember
+    /// it in the config. [`Share::Never`] also stops it at once.
+    pub fn set_share(&self, name: &str, share: Share) -> Result<(), AdminError> {
         self.known_client(name)?;
         if let Some(path) = &self.config_path {
-            write_share_screen(path, name, share).map_err(|e| AdminError::Save(e.to_string()))?;
+            write_share(path, name, share).map_err(|e| AdminError::Save(e.to_string()))?;
         }
-        self.hub.video.set_allowed(name, share);
-        info!(%name, "showing this screen {}", if share { "allowed" } else { "not allowed" });
+        self.hub.video.set_share(name, share);
+        info!(%name, ?share, "showing this screen");
         Ok(())
+    }
+
+    /// Answer a client that asks for this machine's screen, or change what one shows:
+    /// `None` is no, or stop. `remember` makes it the answer from now on.
+    pub fn show_screen(
+        &self,
+        name: &str,
+        choice: Option<Choice>,
+        remember: bool,
+    ) -> Result<(), AdminError> {
+        self.known_client(name)?;
+        if !self.hub.video.choose(name, choice) {
+            return Err(AdminError::NotWatching(name.to_string()));
+        }
+        if remember {
+            self.set_share(name, choice.map_or(Share::Never, |c| c.mode.into()))?;
+        }
+        Ok(())
+    }
+
+    /// Hear of every client that asks for this machine's screen and must be answered.
+    pub fn subscribe_screen_asked(&self) -> tokio::sync::broadcast::Receiver<String> {
+        self.hub.video.subscribe_asked()
+    }
+
+    /// Where a connected client stands, in this machine's own coordinates.
+    pub fn beside_local(&self, name: &str) -> Option<Rect> {
+        let views = self.screens();
+        let local = views.iter().find(|v| v.local)?;
+        let client = views.iter().find(|v| v.name == name && v.connected)?;
+        let own = Rect::union_all(&client.monitors)?;
+        Some(Rect::new(
+            client.origin.x + own.x - local.origin.x,
+            client.origin.y + own.y - local.origin.y,
+            client.size.w,
+            client.size.h,
+        ))
     }
 
     /// A screen of the layout that is not this machine's own.
@@ -533,23 +584,29 @@ pub fn write_layout(
 
 /// Turn the `disabled` key of `screen` in the config file on, or remove it.
 pub fn write_disabled(path: &Path, screen: &str, disabled: bool) -> anyhow::Result<()> {
-    write_flag(path, screen, "disabled", disabled)
+    write_key(path, screen, "disabled", disabled.then(|| true.into()))
 }
 
-/// Turn the `share_screen` key of `screen` in the config file on, or remove it.
-pub fn write_share_screen(path: &Path, screen: &str, share: bool) -> anyhow::Result<()> {
-    write_flag(path, screen, "share_screen", share)
+/// Write `share_screen` of `screen` in the config file, or remove it for [`Share::Ask`].
+pub fn write_share(path: &Path, screen: &str, share: Share) -> anyhow::Result<()> {
+    let word = (share != Share::Ask).then(|| share.word().into());
+    write_key(path, screen, "share_screen", word)
 }
 
-/// Set `key = true` for `screen` in the config file, or remove the key.
-fn write_flag(path: &Path, screen: &str, key: &str, on: bool) -> anyhow::Result<()> {
-    use toml_edit::value;
+/// Set `key` of `screen` in the config file, or remove it.
+fn write_key(
+    path: &Path,
+    screen: &str,
+    key: &str,
+    to: Option<toml_edit::Value>,
+) -> anyhow::Result<()> {
     edit_screens(path, |name, table| {
         if name == screen {
-            if on {
-                table[key] = value(true);
-            } else {
-                table.remove(key);
+            match &to {
+                Some(v) => table[key] = toml_edit::value(v.clone()),
+                None => {
+                    table.remove(key);
+                }
             }
         }
     })
@@ -1169,5 +1226,46 @@ fingerprint = \"{fp}\"
             crate::hub::HubEvent::Connected { .. }
         ));
         drop(session);
+    }
+
+    #[test]
+    fn what_a_client_gets_is_kept_in_the_config_and_one_that_asks_is_answered() {
+        let path = temp_file(
+            "share",
+            "[[screens]]\nname = \"linux-pc\"\n[[screens]]\nname = \"win\"\n",
+        );
+        let st = state_with(Some(path.clone()));
+        let kept = || read_config(&path).share_screen.get("win").copied();
+        st.set_share("win", Share::Extend).unwrap();
+        assert_eq!(kept(), Some(Share::Extend));
+        st.set_share("win", Share::Ask).unwrap();
+        assert_eq!(kept(), None, "asking is what happens unless said");
+        assert_eq!(
+            st.set_share("linux-pc", Share::Extend),
+            Err(AdminError::LocalScreen)
+        );
+        // Nobody asks: the answer is not kept for later either.
+        let mirror = Choice {
+            mode: VideoMode::Mirror,
+            monitor: None,
+        };
+        assert_eq!(
+            st.show_screen("win", Some(mirror), true),
+            Err(AdminError::NotWatching("win".into()))
+        );
+        assert_eq!(kept(), None);
+    }
+
+    #[test]
+    fn where_a_client_stands_is_told_in_this_machines_coordinates() {
+        let st = state_with(None);
+        assert_eq!(st.beside_local("win"), None, "not connected");
+        let _session = st.hub.register("win", vec![Rect::new(0, 0, 1280, 720)]);
+        let at = req(&[("linux-pc", 5000, 720), ("win", 5000 - 1280, 800)]);
+        st.apply_layout(&at, &none()).unwrap();
+        assert_eq!(
+            st.beside_local("win"),
+            Some(Rect::new(-1280, 80, 1280, 720))
+        );
     }
 }

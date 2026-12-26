@@ -25,6 +25,7 @@ pub mod transfer;
 pub mod trust;
 
 pub use control::{ClientOptions, Endpoint, Remote};
+pub use geserdesk_server::video::{Choice, Share};
 pub use geserdesk_server::{DeskSnapshot, DeskState};
 /// Install and remove the driver behind the extra monitor.
 pub use geserdesk_video::driver as display_driver;

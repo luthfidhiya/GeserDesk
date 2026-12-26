@@ -13,6 +13,13 @@ describe('localizeError', () => {
     expect(localizeError('connect this computer to the server first', 'en')).toBe('connect this computer to the server as a client first')
   })
 
+  it('says what was answered at the server', () => {
+    expect(localizeError('the person at the server said no', 'id')).toBe('permintaan ditolak di server')
+    expect(localizeError('nobody answered at the server', 'id')).toBe('tidak ada yang menjawab di server')
+    expect(localizeError('stopped from the server', 'id')).toBe('dihentikan dari server')
+    expect(localizeError('lenovo1 tidak sedang meminta atau menampilkan layar ini', 'en')).toBe('lenovo1 neither asks for this screen nor shows it')
+  })
+
   it('leaves a message it does not know as it is', () => {
     expect(localizeError('something odd happened', 'id')).toBe('something odd happened')
     expect(localizeError('Sudah berjalan. Hentikan dulu.', 'id')).toBe('Sudah berjalan. Hentikan dulu.')

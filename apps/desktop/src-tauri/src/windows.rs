@@ -8,7 +8,7 @@ use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 use tracing::warn;
 
-use crate::events::APPROVALS;
+use crate::events::{APPROVALS, SCREEN_ASKED};
 use crate::i18n::tr;
 use crate::tray;
 
@@ -71,7 +71,21 @@ impl Tool {
 /// `log`).
 #[tauri::command]
 pub fn open_tool(app: AppHandle, tool: String) -> Result<(), String> {
-    let tool = match tool.as_str() {
+    open(&app, by_label(&tool)?);
+    Ok(())
+}
+
+/// Close the tool's window, if it is open.
+#[tauri::command]
+pub fn close_tool(app: AppHandle, tool: String) -> Result<(), String> {
+    if let Some(w) = app.get_webview_window(by_label(&tool)?.label()) {
+        w.close().map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+fn by_label(label: &str) -> Result<Tool, String> {
+    Ok(match label {
         "settings" => Tool::Settings,
         "keys" => Tool::Keys,
         "clipboard" => Tool::Clipboard,
@@ -79,15 +93,19 @@ pub fn open_tool(app: AppHandle, tool: String) -> Result<(), String> {
         "terminal" => Tool::Terminal,
         "log" => Tool::Log,
         other => return Err(format!("jendela tidak dikenal: {other}")),
-    };
-    open(&app, tool);
-    Ok(())
+    })
 }
 
 /// A computer asked to connect: bring the main window up, with the requests over it.
 pub fn open_approvals(app: &AppHandle) {
     tray::show_window(app);
     let _ = app.emit(APPROVALS, ());
+}
+
+/// A client asks to be a wireless monitor: bring the main window up, with the question.
+pub fn open_screen_request(app: &AppHandle) {
+    tray::show_window(app);
+    let _ = app.emit(SCREEN_ASKED, ());
 }
 
 /// Give the open tool windows their titles in the saved language.

@@ -7,7 +7,7 @@ import { ScreenSwitch } from '@/components/ScreenSwitch'
 import { ShareScreenRow } from '@/components/ShareScreen'
 import { Badge } from '@/components/ui/badge'
 import { errorText, ipc } from '@/lib/ipc'
-import type { DeskSnapshot, Pending, TrustedClient } from '@/types'
+import type { DeskSnapshot, Pending, Share, TrustedClient } from '@/types'
 import { useT } from '@/lib/i18n'
 
 const POLL_MS = 2000
@@ -66,9 +66,9 @@ export function ClientsPanel({ desk, refresh, onTrust, onDismiss, problem: answe
     }
   }
 
-  const setShare = async (name: string, share: boolean) => {
+  const setShare = async (name: string, share: Share) => {
     try {
-      await ipc.setShareScreen(name, share)
+      await ipc.setShare(name, share)
       await Promise.all([load(), refresh()])
     } catch (e) {
       setProblem(`${t('Gagal', 'Failed')}: ${errorText(e)}`)
@@ -80,8 +80,8 @@ export function ClientsPanel({ desk, refresh, onTrust, onDismiss, problem: answe
   // Off by the running server's word when there is one, else by the config file's.
   const isOff = (name: string) =>
     desk?.screens.find((s) => s.name === name)?.disabled ?? trusted?.find((c) => c.name === name)?.disabled ?? false
-  const mayWatch = (name: string) =>
-    desk?.screens.find((s) => s.name === name)?.share_screen ?? trusted?.find((c) => c.name === name)?.share_screen ?? false
+  const shareOf = (name: string): Share =>
+    desk?.screens.find((s) => s.name === name)?.share ?? trusted?.find((c) => c.name === name)?.share ?? 'ask'
   const monitors = (name: string) => desk?.screens.find((s) => s.name === name)?.monitors ?? []
   const fingerprint = (name: string) => trusted?.find((c) => c.name === name)?.fingerprint
   // Connected ones first, then by name.
@@ -137,7 +137,7 @@ export function ClientsPanel({ desk, refresh, onTrust, onDismiss, problem: answe
               {fp && desk?.tls !== false && desk?.extra_monitor !== 'unsupported' && (
                 <ShareScreenRow
                   name={name}
-                  allowed={mayWatch(name)}
+                  share={shareOf(name)}
                   watching={desk?.screens.find((s) => s.name === name)?.watching ?? null}
                   onChange={(share) => void setShare(name, share)}
                 />
@@ -146,7 +146,7 @@ export function ClientsPanel({ desk, refresh, onTrust, onDismiss, problem: answe
           )
         })}
       </div>
-      {names.some(mayWatch) && <DriverHint />}
+      {names.some((n) => shareOf(n) === 'extend') && <DriverHint />}
       {problem && (
         <p className="text-sm" style={{ color: 'var(--bad)' }}>
           {problem}

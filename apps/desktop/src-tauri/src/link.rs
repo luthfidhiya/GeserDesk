@@ -79,6 +79,9 @@ async fn attached(app: &AppHandle, remote: Remote) {
         if !desk.pending.is_empty() {
             windows::open_approvals(app);
         }
+        if desk.screens.iter().any(|s| s.asking) {
+            windows::open_screen_request(app);
+        }
     }
 
     loop {
@@ -108,6 +111,10 @@ async fn attached(app: &AppHandle, remote: Remote) {
                 Ok(Event::ClientRequest(request)) => {
                     info!(name = %request.name, addr = %request.addr, "a computer asks to be trusted");
                     windows::open_approvals(app);
+                }
+                Ok(Event::ScreenRequest(name)) => {
+                    info!(%name, "a client asks to be a wireless monitor");
+                    windows::open_screen_request(app);
                 }
                 Ok(Event::Closing) | Err(RecvError::Closed) => break,
                 Err(RecvError::Lagged(skipped)) => warn!(skipped, "daemon events fell behind"),

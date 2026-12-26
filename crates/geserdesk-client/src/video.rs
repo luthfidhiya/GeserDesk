@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use geserdesk_proto::video::refusal;
 use geserdesk_proto::{
-    ClientMsg, CodecError, MessageStream, Rect, ServerMsg, Size, VideoMode, PROTOCOL_VERSION,
+    ClientMsg, CodecError, MessageStream, ServerMsg, Size, VideoMode, PROTOCOL_VERSION,
 };
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::sync::mpsc;
@@ -36,25 +36,13 @@ pub struct VideoConfig {
     pub handshake_timeout: Duration,
 }
 
-/// What to show.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Wish {
-    pub mode: VideoMode,
-    /// For a copy: which monitor of the server's, `None` for its primary one.
-    pub monitor: Option<u32>,
-    /// The size of the screen it will fill.
-    pub size: Size,
-}
-
 /// What the server sent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum VideoEvent {
+    /// The person at the server is choosing what to show, if anything.
+    Asking,
     /// Pictures of this size follow, starting with one that stands alone.
-    Start {
-        size: Size,
-        monitors: Vec<Rect>,
-        monitor: u32,
-    },
+    Start { size: Size, mode: VideoMode },
     /// One picture: H.264 Annex B.
     Frame {
         seq: u64,
@@ -83,10 +71,10 @@ impl From<Order> for ClientMsg {
     }
 }
 
-/// Show the server's screen until `orders` is closed (then `Ok`), or it cannot go on.
+/// Ask for the server's screen, for a screen of `size` here, and take it until `orders` is closed (then `Ok`), or it cannot go on.
 pub async fn watch(
     config: &VideoConfig,
-    wish: Wish,
+    size: Size,
     orders: mpsc::UnboundedReceiver<Order>,
     on_event: impl FnMut(VideoEvent) + Send,
 ) -> Result<(), ConnectError> {
@@ -107,7 +95,7 @@ pub async fn watch(
     )
     .await?;
     let mut ms = MessageStream::new(secured);
-    let ended = receive(&mut ms, &config.name, wish, orders, on_event).await;
+    let ended = receive(&mut ms, &config.name, size, orders, on_event).await;
     if ended.is_ok() {
         let _ = timeout(Duration::from_secs(2), goodbye(ms.into_inner())).await;
     }
@@ -130,7 +118,7 @@ where
 async fn receive<S>(
     ms: &mut MessageStream<S>,
     name: &str,
-    wish: Wish,
+    size: Size,
     mut orders: mpsc::UnboundedReceiver<Order>,
     mut on_event: impl FnMut(VideoEvent) + Send,
 ) -> Result<(), ConnectError>
@@ -140,12 +128,10 @@ where
     ms.send(&ClientMsg::VideoHello {
         version: PROTOCOL_VERSION,
         name: name.to_string(),
-        mode: wish.mode,
-        monitor: wish.monitor,
-        size: wish.size,
+        size,
     })
     .await?;
-    info!(mode = ?wish.mode, "asked for the server's screen");
+    info!("asked for the server's screen");
 
     let mut patience = FIRST_ANSWER;
     let mut answered = false;
@@ -170,17 +156,10 @@ where
         };
         answered = true;
         match msg {
-            ServerMsg::VideoStart {
-                size,
-                monitors,
-                monitor,
-            } => {
+            ServerMsg::VideoAsking => on_event(VideoEvent::Asking),
+            ServerMsg::VideoStart { size, mode } => {
                 patience = SILENCE;
-                on_event(VideoEvent::Start {
-                    size,
-                    monitors,
-                    monitor,
-                });
+                on_event(VideoEvent::Start { size, mode });
             }
             ServerMsg::VideoFrame {
                 seq,
@@ -203,7 +182,7 @@ where
     }
 }
 
-/// Whether the same wish may work in a moment, with nobody doing anything: the network
+/// Whether asking again may work in a moment, with nobody doing anything: the network
 /// broke, or the server has not noticed yet that it did. What a person has to change
 /// (a permission, a driver) is not worth asking for again and again.
 pub fn worth_retrying(e: &ConnectError) -> bool {
@@ -218,11 +197,7 @@ mod tests {
     use super::*;
     use tokio::io::DuplexStream;
 
-    const WISH: Wish = Wish {
-        mode: VideoMode::Mirror,
-        monitor: None,
-        size: Size::new(1920, 1080),
-    };
+    const SIZE: Size = Size::new(1920, 1080);
 
     type Session = tokio::task::JoinHandle<Result<(), ConnectError>>;
 
@@ -237,7 +212,7 @@ mod tests {
         let (events, events_rx) = mpsc::unbounded_channel();
         let task = tokio::spawn(async move {
             let mut ms = MessageStream::new(ours);
-            receive(&mut ms, "laptop", WISH, orders_rx, move |e| {
+            receive(&mut ms, "laptop", SIZE, orders_rx, move |e| {
                 let _ = events.send(e);
             })
             .await
@@ -250,15 +225,12 @@ mod tests {
         let (mut server, orders, mut events, task) = session();
         assert!(matches!(
             server.recv::<ClientMsg>().await.unwrap(),
-            ClientMsg::VideoHello { name, mode: VideoMode::Mirror, .. } if name == "laptop"
+            ClientMsg::VideoHello { name, size: SIZE, .. } if name == "laptop"
         ));
-        let monitors = vec![Rect::new(0, 0, 1920, 1080)];
+        server.send(&ServerMsg::VideoAsking).await.unwrap();
+        let mode = VideoMode::Extend;
         server
-            .send(&ServerMsg::VideoStart {
-                size: Size::new(1920, 1080),
-                monitors: monitors.clone(),
-                monitor: 0,
-            })
+            .send(&ServerMsg::VideoStart { size: SIZE, mode })
             .await
             .unwrap();
         server
@@ -270,13 +242,10 @@ mod tests {
             })
             .await
             .unwrap();
+        assert_eq!(events.recv().await.unwrap(), VideoEvent::Asking);
         assert_eq!(
             events.recv().await.unwrap(),
-            VideoEvent::Start {
-                size: Size::new(1920, 1080),
-                monitors,
-                monitor: 0
-            }
+            VideoEvent::Start { size: SIZE, mode }
         );
         assert!(matches!(
             events.recv().await.unwrap(),

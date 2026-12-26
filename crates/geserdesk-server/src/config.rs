@@ -15,7 +15,8 @@
 //! [[screens]]
 //! name = "windows-pc"
 //! disabled = true       # listed but turned off: a client stays connected, no cursor goes there
-//! share_screen = true   # this client may show the server's screen (off unless said)
+//! share_screen = "extend"  # what it gets when it asks to be a wireless monitor: "extend",
+//!                          # "mirror", "never", or (unless said) "ask" at the server
 //!
 //! [links]
 //! linux-pc   = { right = "windows-pc" }
@@ -34,6 +35,7 @@ use serde::{Deserialize, Serialize};
 use geserdesk_proto::{Point, Size};
 
 use crate::layout::{Layout, LinkError, SwitchPolicy};
+use crate::video::Share;
 
 /// A parsed and validated configuration.
 #[derive(Debug, Clone)]
@@ -66,9 +68,9 @@ pub struct Config {
     /// client may stay connected, but the cursor cannot go there and it gets no clipboard
     /// until it is turned on again.
     pub disabled: BTreeSet<String>,
-    /// Clients that may show this machine's screen (`share_screen = true`). None by default:
-    /// it lets them see everything on it.
-    pub share_screen: BTreeSet<String>,
+    /// What each client gets that asks to show this machine's screen (`share_screen`). One
+    /// not listed is asked about each time: it would see everything on the screen.
+    pub share_screen: BTreeMap<String, Share>,
     pub layout: Layout,
     pub policy: SwitchPolicy,
     pub options: geserdesk_proto::Options,
@@ -196,8 +198,7 @@ impl Config {
         let share_screen = raw
             .screens
             .iter()
-            .filter(|s| s.share_screen == Some(true))
-            .map(|s| s.name.clone())
+            .filter_map(|s| Some((s.name.clone(), s.share_screen?.into())))
             .collect();
 
         if raw.server.as_ref().is_some_and(|s| s.ui.is_some()) {
@@ -453,8 +454,26 @@ struct ScreenEntry {
     fingerprint: Option<String>,
     /// The screen is turned off.
     disabled: Option<bool>,
-    /// The client may show this machine's screen.
-    share_screen: Option<bool>,
+    /// What the client gets that asks for this machine's screen.
+    share_screen: Option<ShareEntry>,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(untagged)]
+enum ShareEntry {
+    Word(Share),
+    /// As it was first written: allowed or not, with the choice left to the client.
+    Flag(bool),
+}
+
+impl From<ShareEntry> for Share {
+    fn from(entry: ShareEntry) -> Self {
+        match entry {
+            ShareEntry::Word(share) => share,
+            ShareEntry::Flag(true) => Share::Ask,
+            ShareEntry::Flag(false) => Share::Never,
+        }
+    }
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -766,6 +785,28 @@ mod tests {
         .unwrap();
         assert_eq!(cfg.sizes.len(), 1);
         assert_eq!(cfg.sizes["b"], Size::new(1920, 2160));
+    }
+
+    #[test]
+    fn what_a_client_gets_that_asks_for_the_screen_is_read_from_the_file() {
+        let of = |line: &str| {
+            let text = format!("[[screens]]\nname = \"a\"\n[[screens]]\nname = \"b\"\n{line}");
+            Config::parse(&text).map(|c| c.share_screen.get("b").copied())
+        };
+        assert_eq!(of("").unwrap(), None);
+        assert_eq!(
+            of("share_screen = \"extend\"").unwrap(),
+            Some(Share::Extend)
+        );
+        assert_eq!(
+            of("share_screen = \"mirror\"").unwrap(),
+            Some(Share::Mirror)
+        );
+        assert_eq!(of("share_screen = \"never\"").unwrap(), Some(Share::Never));
+        // As the first version wrote it.
+        assert_eq!(of("share_screen = true").unwrap(), Some(Share::Ask));
+        assert_eq!(of("share_screen = false").unwrap(), Some(Share::Never));
+        assert!(of("share_screen = \"often\"").is_err());
     }
 
     #[test]

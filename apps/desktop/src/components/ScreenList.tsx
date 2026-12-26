@@ -7,11 +7,13 @@ import { Label } from '@/components/ui/label'
 import { isStretched, neighbours, union } from '@/lib/geometry'
 import { ScreenSwitch } from '@/components/ScreenSwitch'
 import { screenColor } from '@/components/ScreenStage'
-import type { Draft, Screen } from '@/types'
+import type { DeskSnapshot, Draft, Screen } from '@/types'
 import { useT } from '@/lib/i18n'
 
 interface Props {
   screens: Screen[]
+  /** The monitor of the server's that is a client. */
+  extra: DeskSnapshot['extra']
   draft: Draft
   selected: string | null
   onSelect: (name: string) => void
@@ -23,7 +25,7 @@ interface Props {
   onEditing: (editing: boolean) => void
 }
 
-export function ScreenList({ screens, draft, selected, onSelect, onNumber, onSize, onResetSize, onRevoke, onDisabled, onEditing }: Props) {
+export function ScreenList({ screens, extra, draft, selected, onSelect, onNumber, onSize, onResetSize, onRevoke, onDisabled, onEditing }: Props) {
   const t = useT()
   return (
     <div className="space-y-2">
@@ -60,6 +62,19 @@ export function ScreenList({ screens, draft, selected, onSelect, onNumber, onSiz
               {t('monitor', 'monitor(s)')}: {sizes}
               {s.placeholder && t(' (perkiraan, belum pernah terhubung)', ' (estimated, never connected)')}
             </p>
+            {s.local && extra && (
+              <p className="mb-1 text-xs" style={{ color: 'var(--warn)' }}>
+                {t(
+                  `Termasuk ${extra.client} sebagai monitor tambahan. Setelah dihentikan, ${extra.client} kembali jadi layar sendiri.`,
+                  `Includes ${extra.client} as an extra monitor. When that stops, ${extra.client} is a screen of its own again.`,
+                )}
+              </p>
+            )}
+            {s.watching && (
+              <p className="mb-1 text-xs" style={{ color: 'var(--warn)' }}>
+                {t('Mencerminkan layar server; kursor tidak masuk ke sini.', "Mirrors the server's screen; the cursor does not go here.")}
+              </p>
+            )}
             {s.disabled ? null : near.length > 0 ? (
               <p className="mb-1 text-xs text-muted-foreground">{t('Bersebelahan', 'Next to')}: {near.join(', ')}</p>
             ) : (

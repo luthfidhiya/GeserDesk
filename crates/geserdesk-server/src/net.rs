@@ -334,7 +334,7 @@ pub async fn run_server_shared(
 ) -> anyhow::Result<()> {
     let hub = Hub::new();
     hub.load_disabled(&config.disabled);
-    hub.video.load_allowed(config.share_screen.iter().cloned());
+    hub.video.load_shares(config.share_screen.clone());
     let file_router = FileRouter::new(Arc::clone(&hub));
     let mut background = Vec::new();
     // The same ClipboardSync, if any, is used both to detect this server's own
@@ -653,16 +653,12 @@ where
     if let ClientMsg::VideoHello {
         version,
         name,
-        mode,
-        monitor,
         size,
     } = hello
     {
         let request = VideoRequest {
             version,
             name,
-            mode,
-            monitor,
             size,
         };
         return video::serve(&mut ms, request, peer_fp, hub, tls).await;

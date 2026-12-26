@@ -5,8 +5,8 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Mutex;
 
-use geserdesk_app::screen::{watch, Order, VideoEvent, VideoMode, Wish};
-use geserdesk_proto::{Rect, Size};
+use geserdesk_app::screen::{watch, Order, VideoEvent, VideoMode};
+use geserdesk_proto::Size;
 use serde::Serialize;
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{State, WebviewWindow};
@@ -41,13 +41,17 @@ impl Showing {
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum Word {
+    /// The person at the server is choosing.
+    Asking,
     Start {
         size: Size,
-        monitors: Vec<Rect>,
-        monitor: u32,
+        mode: VideoMode,
     },
     /// `why` is empty when it was asked to stop.
-    Ended { why: Option<String>, retry: bool },
+    Ended {
+        why: Option<String>,
+        retry: bool,
+    },
 }
 
 fn say(page: &Channel<InvokeResponseBody>, word: &Word) {
@@ -67,15 +71,13 @@ fn pack(seq: u64, key: bool, delay_ms: u32, data: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Show the server's screen, in place of what was shown before. Returns the id the page
+/// Ask for the server's screen and show it, in place of what was shown before. Returns the id the page
 /// uses with the commands below; pictures and [`Word`]s arrive through `page`.
 #[tauri::command]
 pub async fn screen_start(
     window: WebviewWindow,
     state: State<'_, AppState>,
     showing: State<'_, Showing>,
-    mode: VideoMode,
-    monitor: Option<u32>,
     page: Channel<InvokeResponseBody>,
 ) -> Result<u32, String> {
     // The screen the window is on is the one the picture will fill.
@@ -91,26 +93,11 @@ pub async fn screen_start(
     let (orders, orders_rx) = mpsc::unbounded_channel();
     *showing.now.lock().unwrap() = Some((id, orders));
 
-    let wish = Wish {
-        mode,
-        monitor,
-        size,
-    };
     tauri::async_runtime::spawn(async move {
         let to_page = page.clone();
-        let ended = watch(&opts, wish, orders_rx, move |event| match event {
-            VideoEvent::Start {
-                size,
-                monitors,
-                monitor,
-            } => say(
-                &to_page,
-                &Word::Start {
-                    size,
-                    monitors,
-                    monitor,
-                },
-            ),
+        let ended = watch(&opts, size, orders_rx, move |event| match event {
+            VideoEvent::Asking => say(&to_page, &Word::Asking),
+            VideoEvent::Start { size, mode } => say(&to_page, &Word::Start { size, mode }),
             VideoEvent::Frame {
                 seq,
                 key,

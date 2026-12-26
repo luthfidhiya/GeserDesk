@@ -109,14 +109,25 @@ export interface Screen {
   trusted_fingerprint: string | null
   /** Turned off: nothing connects as it until it is turned on again. */
   disabled: boolean
-  /** It may show the server's screen. */
-  share_screen: boolean
-  /** It shows it now, and how. */
-  watching: VideoMode | null
+  /** What it gets when it asks to show the server's screen. */
+  share: Share
+  /** It asks now, and the person at the server must choose. */
+  asking: boolean
+  /** What it shows now. The cursor does not go to it meanwhile. */
+  watching: Choice | null
 }
 
 /** A copy of a monitor of the server's, or a new one of its own (wireless monitor). */
 export type VideoMode = 'mirror' | 'extend'
+
+/** What a client gets that asks for the server's screen; `ask` is the person's to choose each time. */
+export type Share = 'ask' | 'never' | VideoMode
+
+/** What a client shows; for a copy, of which monitor (`null` is the primary one). */
+export interface Choice {
+  mode: VideoMode
+  monitor: number | null
+}
 
 /** Whether a client can be an extra monitor of the server. */
 export type ExtraSupport = 'unsupported' | 'no_driver' | 'ready'
@@ -132,7 +143,9 @@ export interface DisplayDriver {
 
 /** What the wireless monitor window is told, besides the pictures (src-tauri/src/commands/screen.rs). */
 export type ScreenWord =
-  | { kind: 'start'; size: Size; monitors: Rect[]; monitor: number }
+  /** The person at the server is choosing. */
+  | { kind: 'asking' }
+  | { kind: 'start'; size: Size; mode: VideoMode }
   | { kind: 'ended'; why: string | null; retry: boolean }
 
 /** A client the server trusts: the screen name it may use and its certificate. */
@@ -141,8 +154,8 @@ export interface TrustedClient {
   fingerprint: string
   /** Its screen is turned off. */
   disabled: boolean
-  /** It may show the server's screen. */
-  share_screen: boolean
+  /** What it gets when it asks to show the server's screen. */
+  share: Share
 }
 
 export interface Pending {
@@ -163,6 +176,8 @@ export interface DeskSnapshot {
   server_fingerprint: string | null
   pending: Pending[]
   extra_monitor: ExtraSupport
+  /** The extra monitor there is now (also among the local screen's monitors), and whose. */
+  extra: { client: string; place: Rect } | null
 }
 
 /** Where a machine sits on the desk and, when stretched, how big it is there. */

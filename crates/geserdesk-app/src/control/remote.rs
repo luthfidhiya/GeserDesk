@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use geserdesk_proto::{Point, Size};
+use geserdesk_server::video::{Choice, Share};
 use geserdesk_server::DeskSnapshot;
 use tokio::io::{AsyncWriteExt, BufReader};
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
@@ -268,10 +269,24 @@ impl Remote {
         .await
     }
 
-    pub async fn set_share_screen(&self, name: &str, share: bool) -> Result<(), String> {
-        self.done(Command::SetShareScreen {
+    pub async fn set_share(&self, name: &str, share: Share) -> Result<(), String> {
+        self.done(Command::SetShare {
             name: name.into(),
             share,
+        })
+        .await
+    }
+
+    pub async fn show_screen(
+        &self,
+        name: &str,
+        choice: Option<Choice>,
+        remember: bool,
+    ) -> Result<(), String> {
+        self.done(Command::ShowScreen {
+            name: name.into(),
+            choice,
+            remember,
         })
         .await
     }

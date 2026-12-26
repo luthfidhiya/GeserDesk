@@ -10,6 +10,7 @@ use std::io;
 use std::path::PathBuf;
 
 use geserdesk_proto::{Point, Rect, Size};
+use geserdesk_server::video::{Choice, Share};
 use geserdesk_server::DeskSnapshot;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt};
@@ -21,7 +22,7 @@ use crate::trust::TrustPrompt;
 
 /// Bumped when the messages change shape. A daemon outlives the app that
 /// started it, so the two can disagree after an upgrade.
-pub const PROTOCOL: u32 = 8;
+pub const PROTOCOL: u32 = 9;
 
 /// Longest line either side accepts, so a stray peer cannot make us buffer
 /// without end.
@@ -125,10 +126,19 @@ pub enum Command {
         name: String,
         disabled: bool,
     },
-    /// Let a client show the server's screen, or stop it (kept in the server's config).
-    SetShareScreen {
+    /// What a client gets when it asks to show the server's screen (kept in the server's
+    /// config).
+    SetShare {
         name: String,
-        share: bool,
+        share: Share,
+    },
+    /// Answer a client that asks for the server's screen, or change what one shows;
+    /// without a choice: no, or stop.
+    ShowScreen {
+        name: String,
+        choice: Option<Choice>,
+        /// Keep it as the answer from now on.
+        remember: bool,
     },
     CurrentPrompt,
     AnswerPrompt {
@@ -195,6 +205,8 @@ pub enum Event {
     /// A computer asked a running server to trust it, and no request from it was
     /// waiting already.
     ClientRequest(ClientRequest),
+    /// This client asks to show the server's screen, and a person must choose.
+    ScreenRequest(String),
     /// The daemon is about to exit.
     Closing,
 }
@@ -247,6 +259,7 @@ pub async fn read_line<R: AsyncBufRead + Unpin>(reader: &mut R) -> io::Result<Op
 #[cfg(test)]
 mod tests {
     use super::*;
+    use geserdesk_proto::VideoMode;
 
     #[test]
     fn a_request_is_one_flat_json_object() {
@@ -301,9 +314,22 @@ mod tests {
                 name: "a".into(),
                 disabled: true,
             },
-            Command::SetShareScreen {
+            Command::SetShare {
                 name: "a".into(),
-                share: true,
+                share: Share::Extend,
+            },
+            Command::ShowScreen {
+                name: "a".into(),
+                choice: Some(Choice {
+                    mode: VideoMode::Mirror,
+                    monitor: Some(1),
+                }),
+                remember: true,
+            },
+            Command::ShowScreen {
+                name: "a".into(),
+                choice: None,
+                remember: false,
             },
             Command::CurrentPrompt,
             Command::AnswerPrompt { trust: true },

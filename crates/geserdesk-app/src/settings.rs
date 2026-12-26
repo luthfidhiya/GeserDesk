@@ -4,6 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
+use geserdesk_server::video::Share;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -130,8 +131,8 @@ pub struct TrustedClient {
     pub fingerprint: String,
     /// Its screen is turned off (`disabled = true` in the config).
     pub disabled: bool,
-    /// It may show the server's screen (`share_screen = true`).
-    pub share_screen: bool,
+    /// What it gets when it asks to show the server's screen (`share_screen`).
+    pub share: Share,
 }
 
 /// The clients the config at `path` trusts, read from the file alone (no server needs
@@ -148,7 +149,7 @@ pub fn trusted_clients(path: &Path) -> Result<Vec<TrustedClient>, String> {
         .into_iter()
         .map(|(name, fp)| TrustedClient {
             disabled: off.contains(&name),
-            share_screen: shares.contains(&name),
+            share: shares.get(&name).copied().unwrap_or_default(),
             name,
             fingerprint: fp.to_string(),
         })
@@ -169,10 +170,10 @@ pub fn set_disabled_in_config(path: &Path, name: &str, disabled: bool) -> Result
         .map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// Let the client `name` show the server's screen, or not, in the config at `path`, for
-/// when no server is running to do it.
-pub fn set_share_screen_in_config(path: &Path, name: &str, share: bool) -> Result<(), String> {
-    geserdesk_server::admin::write_share_screen(path, name, share)
+/// What the client `name` gets when it asks to show the server's screen, in the config at
+/// `path`, for when no server is running to note it.
+pub fn set_share_in_config(path: &Path, name: &str, share: Share) -> Result<(), String> {
+    geserdesk_server::admin::write_share(path, name, share)
         .map_err(|e| format!("{}: {e}", path.display()))
 }
 
@@ -431,7 +432,7 @@ fingerprint = \"{fp}\"
                 name: "b".into(),
                 fingerprint: fp.to_string(),
                 disabled: false,
-                share_screen: false
+                share: Share::Ask
             }]
         );
 
@@ -469,11 +470,10 @@ fingerprint = \"{fp}\"
         set_disabled_in_config(&path, "b", false).unwrap();
         assert!(!trusted_clients(&path).unwrap()[0].disabled);
 
-        assert!(!trusted_clients(&path).unwrap()[0].share_screen);
-        set_share_screen_in_config(&path, "b", true).unwrap();
-        assert!(trusted_clients(&path).unwrap()[0].share_screen);
-        set_share_screen_in_config(&path, "b", false).unwrap();
-        assert!(!trusted_clients(&path).unwrap()[0].share_screen);
+        for share in [Share::Extend, Share::Never, Share::Ask] {
+            set_share_in_config(&path, "b", share).unwrap();
+            assert_eq!(trusted_clients(&path).unwrap()[0].share, share);
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
