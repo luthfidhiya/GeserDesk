@@ -195,7 +195,10 @@ impl Service {
         cmd: Command,
         subs: &mut Option<Subscriptions>,
     ) -> Result<Reply, String> {
-        debug!(?cmd, "controller command");
+        // The app asks this every two seconds; in the log it would drown everything else.
+        if !matches!(cmd, Command::Desk) {
+            debug!(?cmd, "controller command");
+        }
         match cmd {
             Command::Hello { .. } => Err("Hello hanya sekali".into()),
             Command::Info => Ok(Reply::Info(self.info())),

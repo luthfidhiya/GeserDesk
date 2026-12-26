@@ -195,6 +195,29 @@ impl AppState {
     }
 }
 
+/// A daemon.log larger than this is cut to its last part when a daemon starts.
+const LOG_LIMIT: u64 = 5 * 1024 * 1024;
+const LOG_KEEP: u64 = 1024 * 1024;
+
+/// Keep only the last `keep` bytes, from the start of a line, of a file over `limit`.
+fn shorten(path: &std::path::Path, limit: u64, keep: u64) -> io::Result<()> {
+    use std::io::{Read, Seek, SeekFrom};
+
+    let mut file = match std::fs::File::open(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        other => other?,
+    };
+    if file.metadata()?.len() <= limit {
+        return Ok(());
+    }
+    file.seek(SeekFrom::End(-(keep as i64)))?;
+    let mut last = Vec::new();
+    file.read_to_end(&mut last)?;
+    drop(file);
+    let start = last.iter().position(|b| *b == b'\n').map_or(0, |i| i + 1);
+    std::fs::write(path, &last[start..])
+}
+
 /// Run this program again as the daemon, detached so it outlives the window.
 fn spawn_daemon() -> io::Result<()> {
     use std::process::{Command, Stdio};
@@ -202,7 +225,11 @@ fn spawn_daemon() -> io::Result<()> {
     let exe = std::env::current_exe()?;
     let log = config_dir().map(|d| {
         let _ = std::fs::create_dir_all(&d);
-        d.join("daemon.log")
+        let log = d.join("daemon.log");
+        if let Err(e) = shorten(&log, LOG_LIMIT, LOG_KEEP) {
+            tracing::warn!(error = %e, "could not shorten daemon.log");
+        }
+        log
     });
     let (out, err) = match log.and_then(|p| {
         std::fs::OpenOptions::new()
@@ -241,4 +268,23 @@ fn spawn_daemon() -> io::Result<()> {
         let _ = child.wait();
     });
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_long_log_keeps_its_last_whole_lines() {
+        let path = std::env::temp_dir().join(format!("geserdesk-log-{}", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        shorten(&path, 10, 5).unwrap(); // none yet
+        std::fs::write(&path, "one\ntwo\n").unwrap();
+        shorten(&path, 10, 5).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "one\ntwo\n");
+        std::fs::write(&path, "one\ntwo\nthree\nfour\n").unwrap();
+        shorten(&path, 10, 9).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "four\n");
+        let _ = std::fs::remove_file(&path);
+    }
 }
