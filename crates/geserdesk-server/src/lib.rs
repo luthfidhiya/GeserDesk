@@ -9,6 +9,7 @@
 //! * [`hub`]    -- the registry of connected clients and their outgoing queues.
 //! * [`router`] -- which screen owns the input, and forwarding to it (M4-M6).
 //! * [`desk`]   -- the shared virtual desk geometry.
+//! * [`video`]  -- showing this machine's screen on a client (the wireless monitor).
 //! * [`admin`]  -- what a front end reads and changes on a running server.
 
 pub mod admin;
@@ -21,6 +22,7 @@ pub mod layout;
 pub mod net;
 pub mod router;
 pub mod trust;
+pub mod video;
 
 pub use admin::{AdminError, DeskSnapshot, DeskState};
 pub use config::{Config, ConfigError};

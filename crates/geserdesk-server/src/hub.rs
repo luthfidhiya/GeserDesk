@@ -13,6 +13,8 @@ use geserdesk_proto::clipboard::ClipboardContent;
 use geserdesk_proto::{CloseReason, Point, Rect, ServerMsg, Size};
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
 
+use crate::video::VideoDesk;
+
 /// Connection changes the router needs to know about.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HubEvent {
@@ -51,6 +53,11 @@ pub struct Hub {
     /// Screens turned off: they stay connected, but the router does not know them and
     /// they get no clipboard.
     disabled: Mutex<HashSet<String>>,
+    /// Screens that show the extra monitor: they are part of this desktop for now, so the
+    /// router does not know them either, but they keep the clipboard.
+    paused: Mutex<HashSet<String>>,
+    /// Who may see this machine's screen, and who does.
+    pub video: VideoDesk,
     events: UnboundedSender<HubEvent>,
     events_rx: Mutex<Option<UnboundedReceiver<HubEvent>>>,
     clipboard: UnboundedSender<SharedClip>,
@@ -65,6 +72,8 @@ impl Hub {
             clients: Mutex::new(HashMap::new()),
             added: Mutex::new(Vec::new()),
             disabled: Mutex::new(HashSet::new()),
+            paused: Mutex::new(HashSet::new()),
+            video: VideoDesk::default(),
             events,
             events_rx: Mutex::new(Some(rx)),
             clipboard,
@@ -115,7 +124,7 @@ impl Hub {
                 },
             );
         }
-        if !self.is_disabled(name) {
+        if self.routable(name) {
             let _ = self.events.send(HubEvent::Connected {
                 name: name.to_string(),
                 monitors,
@@ -140,19 +149,39 @@ impl Hub {
     /// told it went away (so the cursor cannot go there, and comes back if it was there)
     /// or that it arrived, with the monitors it last reported.
     pub fn set_disabled(&self, name: &str, disabled: bool) {
-        let changed = {
-            let mut set = self.disabled.lock().unwrap();
-            if disabled {
-                set.insert(name.to_string())
+        self.change(name, disabled, &self.disabled);
+        self.video.poke();
+    }
+
+    /// The cursor cannot go to `name` while it shows the extra monitor, and can again
+    /// afterwards. Nothing about it is saved.
+    pub fn set_paused(&self, name: &str, paused: bool) {
+        self.change(name, paused, &self.paused);
+    }
+
+    /// Whether the cursor may go to `name` when it is connected.
+    fn routable(&self, name: &str) -> bool {
+        !self.is_disabled(name) && !self.paused.lock().unwrap().contains(name)
+    }
+
+    /// Put `name` in one of the sets that keep the cursor away, or take it out, and tell
+    /// the router if that made a difference to it.
+    fn change(&self, name: &str, add: bool, set: &Mutex<HashSet<String>>) {
+        let before = self.routable(name);
+        {
+            let mut set = set.lock().unwrap();
+            if add {
+                set.insert(name.to_string());
             } else {
-                set.remove(name)
+                set.remove(name);
             }
-        };
-        if !changed {
+        }
+        let after = self.routable(name);
+        if before == after {
             return;
         }
         if let Some(entry) = self.clients.lock().unwrap().get(name) {
-            let _ = self.events.send(if disabled {
+            let _ = self.events.send(if before {
                 HubEvent::Disconnected(name.to_string())
             } else {
                 HubEvent::Connected {
@@ -200,7 +229,7 @@ impl Hub {
             }
             _ => false,
         };
-        if changed && !self.is_disabled(name) {
+        if changed && self.routable(name) {
             let _ = self.events.send(HubEvent::Connected {
                 name: name.to_string(),
                 monitors,
@@ -254,6 +283,7 @@ impl Hub {
     fn unregister(&self, name: &str) {
         self.clients.lock().unwrap().remove(name);
         let _ = self.events.send(HubEvent::Disconnected(name.to_string()));
+        self.video.poke();
     }
 }
 

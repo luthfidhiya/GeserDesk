@@ -60,6 +60,12 @@ pub struct ScreenView {
     pub trusted_fingerprint: Option<String>,
     /// Turned off: nothing connects as this screen until it is turned on again.
     pub disabled: bool,
+    /// May show this server's screen.
+    #[serde(default)]
+    pub share_screen: bool,
+    /// Shows it now, and how.
+    #[serde(default)]
+    pub watching: Option<geserdesk_proto::VideoMode>,
 }
 
 /// A client that connected but is not trusted yet.
@@ -85,6 +91,9 @@ pub struct DeskSnapshot {
     pub tls: bool,
     pub server_fingerprint: Option<String>,
     pub pending: Vec<PendingView>,
+    /// Whether a client can be an extra monitor of this server.
+    #[serde(default)]
+    pub extra_monitor: crate::video::ExtraSupport,
 }
 
 /// Why a change was refused or could not be saved.
@@ -204,6 +213,8 @@ impl DeskState {
                         .as_ref()
                         .and_then(|t| t.get(n).map(|f| f.to_string())),
                     disabled: self.hub.is_disabled(n),
+                    share_screen: self.hub.video.is_allowed(n),
+                    watching: self.hub.video.watching(n),
                 }
             })
             .collect()
@@ -233,6 +244,7 @@ impl DeskState {
             tls: self.tls.is_some(),
             server_fingerprint: self.tls.as_ref().map(|t| t.fingerprint.to_string()),
             pending,
+            extra_monitor: self.hub.video.extra_support(),
         }
     }
 
@@ -402,24 +414,35 @@ impl DeskState {
     /// stays connected but the cursor cannot go to it and it gets no clipboard; its trust
     /// and its place in the layout stay, so turning it on again needs nothing else.
     pub fn set_disabled(&self, name: &str, disabled: bool) -> Result<(), AdminError> {
-        if name == self.local {
-            return Err(AdminError::LocalScreen);
-        }
-        if !self
-            .layout
-            .lock()
-            .unwrap()
-            .screens()
-            .iter()
-            .any(|s| s == name)
-        {
-            return Err(AdminError::UnknownScreen(name.to_string()));
-        }
+        self.known_client(name)?;
         if let Some(path) = &self.config_path {
             write_disabled(path, name, disabled).map_err(|e| AdminError::Save(e.to_string()))?;
         }
         self.hub.set_disabled(name, disabled);
         info!(%name, "screen turned {}", if disabled { "off" } else { "on" });
+        Ok(())
+    }
+
+    /// Let a client show this machine's screen, or stop it at once, and remember it in
+    /// the config.
+    pub fn set_share_screen(&self, name: &str, share: bool) -> Result<(), AdminError> {
+        self.known_client(name)?;
+        if let Some(path) = &self.config_path {
+            write_share_screen(path, name, share).map_err(|e| AdminError::Save(e.to_string()))?;
+        }
+        self.hub.video.set_allowed(name, share);
+        info!(%name, "showing this screen {}", if share { "allowed" } else { "not allowed" });
+        Ok(())
+    }
+
+    /// A screen of the layout that is not this machine's own.
+    fn known_client(&self, name: &str) -> Result<(), AdminError> {
+        if name == self.local {
+            return Err(AdminError::LocalScreen);
+        }
+        if !self.layout.lock().unwrap().has_screen(name) {
+            return Err(AdminError::UnknownScreen(name.to_string()));
+        }
         Ok(())
     }
 
@@ -434,6 +457,7 @@ impl DeskState {
                 return Err(AdminError::Save(e.to_string()));
             }
         }
+        self.hub.video.poke(); // its video ends now, not with the ordinary connection
         let was_connected = self.hub.disconnect(name, CloseReason::Reconfigured);
         info!(%name, was_connected, "trust revoked");
         Ok(())
@@ -509,13 +533,23 @@ pub fn write_layout(
 
 /// Turn the `disabled` key of `screen` in the config file on, or remove it.
 pub fn write_disabled(path: &Path, screen: &str, disabled: bool) -> anyhow::Result<()> {
+    write_flag(path, screen, "disabled", disabled)
+}
+
+/// Turn the `share_screen` key of `screen` in the config file on, or remove it.
+pub fn write_share_screen(path: &Path, screen: &str, share: bool) -> anyhow::Result<()> {
+    write_flag(path, screen, "share_screen", share)
+}
+
+/// Set `key = true` for `screen` in the config file, or remove the key.
+fn write_flag(path: &Path, screen: &str, key: &str, on: bool) -> anyhow::Result<()> {
     use toml_edit::value;
     edit_screens(path, |name, table| {
         if name == screen {
-            if disabled {
-                table["disabled"] = value(true);
+            if on {
+                table[key] = value(true);
             } else {
-                table.remove("disabled");
+                table.remove(key);
             }
         }
     })

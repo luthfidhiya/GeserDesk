@@ -33,6 +33,7 @@ use crate::hub::{Hub, Registration};
 use crate::layout::{valid_screen_name, Layout};
 use crate::router::{self, Core};
 use crate::trust::{Trust, Verdict};
+use crate::video::{self, VideoRequest};
 
 /// How long a client gets to finish the TLS handshake, and then to say `Hello`.
 /// A peer that stalls (or speaks the wrong protocol and leaves us waiting for
@@ -124,7 +125,11 @@ pub async fn server_handshake<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    handshake(ms, layout, options, keepalive, authorize, name_taken, false).await
+    let hello = ms.recv::<ClientMsg>().await?;
+    handshake(
+        ms, hello, layout, options, keepalive, authorize, name_taken, false,
+    )
+    .await
 }
 
 /// [`server_handshake`], optionally letting a name the layout does not list go as
@@ -137,8 +142,10 @@ where
 /// already be listed (the caller passes `false`). A name that is not plain text
 /// ([`valid_screen_name`]) never gets that far, so it cannot reach the approval
 /// list or, from there, the config file.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn handshake<S>(
     ms: &mut MessageStream<S>,
+    hello: ClientMsg,
     layout: &Layout,
     options: &Options,
     keepalive: Duration,
@@ -149,7 +156,6 @@ pub(crate) async fn handshake<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    let hello = ms.recv::<ClientMsg>().await?;
     let ClientMsg::Hello { version, screen } = hello else {
         ms.send(&ServerMsg::Close(CloseReason::ProtocolError))
             .await
@@ -328,6 +334,7 @@ pub async fn run_server_shared(
 ) -> anyhow::Result<()> {
     let hub = Hub::new();
     hub.load_disabled(&config.disabled);
+    hub.video.load_allowed(config.share_screen.iter().cloned());
     let file_router = FileRouter::new(Arc::clone(&hub));
     let mut background = Vec::new();
     // The same ClipboardSync, if any, is used both to detect this server's own
@@ -431,7 +438,10 @@ async fn serve_with_hub(
         detect_local_monitors,
         LOCAL_MONITOR_POLL,
     ));
+    let video = Arc::clone(&hub);
     let result = accept_loop_tls(config, listener, hub, shutdown, tls, file_router).await;
+    // Off the desktop before the server is said to have stopped.
+    let _ = tokio::task::spawn_blocking(move || video.video.close()).await;
     watcher.abort();
     result
 }
@@ -636,10 +646,32 @@ where
     for name in hub.added_screens() {
         layout.add_screen(&name);
     }
+    let no_hello = |_| anyhow::anyhow!("no Hello within {HELLO_TIMEOUT:?}");
+    let hello = tokio::time::timeout(HELLO_TIMEOUT, ms.recv::<ClientMsg>())
+        .await
+        .map_err(no_hello)??;
+    if let ClientMsg::VideoHello {
+        version,
+        name,
+        mode,
+        monitor,
+        size,
+    } = hello
+    {
+        let request = VideoRequest {
+            version,
+            name,
+            mode,
+            monitor,
+            size,
+        };
+        return video::serve(&mut ms, request, peer_fp, hub, tls).await;
+    }
     let outcome = tokio::time::timeout(
         HELLO_TIMEOUT,
         handshake(
             &mut ms,
+            hello,
             &layout,
             &config.options,
             KEEPALIVE_INTERVAL,
@@ -650,7 +682,7 @@ where
         ),
     )
     .await
-    .map_err(|_| anyhow::anyhow!("no Hello within {HELLO_TIMEOUT:?}"))??;
+    .map_err(no_hello)??;
 
     let screen = match outcome {
         HandshakeOutcome::Accepted { screen, version } => {
@@ -962,8 +994,10 @@ mod tests {
         let asked = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let asked2 = Arc::clone(&asked);
         let server_task = tokio::spawn(async move {
+            let hello = server.recv::<ClientMsg>().await?;
             handshake(
                 &mut server,
+                hello,
                 &layout(),
                 &Options::default(),
                 KEEPALIVE_INTERVAL,
@@ -1286,6 +1320,14 @@ mod tests {
             let rig = rig([("win".to_string(), client.fingerprint())].into()).await;
             let reply = hello_as(&rig, &client, "win").await;
             assert!(matches!(reply, ServerMsg::Welcome { .. }), "{reply:?}");
+        }
+
+        /// A 4.0 client does not know the wireless monitor, and needs nothing from it.
+        #[tokio::test]
+        async fn a_client_of_the_version_before_is_still_welcome() {
+            let v = Version::new(4, 0);
+            assert_eq!(PROTOCOL_VERSION.negotiate(v), Ok(v));
+            assert_eq!(v.negotiate(PROTOCOL_VERSION), Ok(v));
         }
 
         #[tokio::test]

@@ -1616,6 +1616,7 @@ dependencies = [
  "geserdesk-platform",
  "geserdesk-proto",
  "geserdesk-tls",
+ "geserdesk-video",
  "serde",
  "thiserror 2.0.24",
  "tokio",

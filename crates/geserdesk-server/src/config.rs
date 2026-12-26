@@ -15,6 +15,7 @@
 //! [[screens]]
 //! name = "windows-pc"
 //! disabled = true       # listed but turned off: a client stays connected, no cursor goes there
+//! share_screen = true   # this client may show the server's screen (off unless said)
 //!
 //! [links]
 //! linux-pc   = { right = "windows-pc" }
@@ -65,6 +66,9 @@ pub struct Config {
     /// client may stay connected, but the cursor cannot go there and it gets no clipboard
     /// until it is turned on again.
     pub disabled: BTreeSet<String>,
+    /// Clients that may show this machine's screen (`share_screen = true`). None by default:
+    /// it lets them see everything on it.
+    pub share_screen: BTreeSet<String>,
     pub layout: Layout,
     pub policy: SwitchPolicy,
     pub options: geserdesk_proto::Options,
@@ -189,6 +193,13 @@ impl Config {
             .map(|s| s.name.clone())
             .collect();
 
+        let share_screen = raw
+            .screens
+            .iter()
+            .filter(|s| s.share_screen == Some(true))
+            .map(|s| s.name.clone())
+            .collect();
+
         if raw.server.as_ref().is_some_and(|s| s.ui.is_some()) {
             tracing::warn!(
                 "`[server] ui` is ignored: the screen layout is now edited in the GeserDesk app"
@@ -230,6 +241,7 @@ impl Config {
             identity_dir: None,
             trusted,
             disabled,
+            share_screen,
             key_rules: Vec::new(),
             layout,
             policy,
@@ -441,6 +453,8 @@ struct ScreenEntry {
     fingerprint: Option<String>,
     /// The screen is turned off.
     disabled: Option<bool>,
+    /// The client may show this machine's screen.
+    share_screen: Option<bool>,
 }
 
 #[derive(Debug, Default, Deserialize)]
