@@ -27,7 +27,7 @@ machine only (see M7 below); it has not yet served a second machine.
 | M9 — clipboard sync (text, HTML, pictures) | ✅ built; the real Windows clipboard checked in both directions through a real client (Unicode, CRLF, 900 KB, no echo, `--no-clipboard`); the real X11 clipboard checked on this desktop (text, HTML, a picture, a file list, a change signal) and the real Windows clipboard too (the same five, including GetClipboardSequenceNumber) |
 | M10 — clipboard files (names/sizes announced at once, bytes pulled on arrival) | ✅ built and unit/component tested (manifest collection, path sanitising, the pull itself, routing a request to whichever machine owns the files, pulling for the server's own screen); Nautilus accepts and offers a file list from `arboard` with no extra code; a small always-on-top window shows a pull's progress and can cancel it (seen running on Windows with made-up reports, since a real pull needs a second machine); the Windows build compiles and passes its tests and the Windows clipboard holds a file list, but it was not yet tried with a real Windows client pulling files, nor pasted into a real Explorer/Nautilus from across the network, nor the cancel button against a real pull |
 | M7 — Windows capture (Windows as the server) | ✅ built: low-level keyboard and mouse hooks, a message pump on a dedicated thread, a transparent window that hides the cursor while grabbed. Tested with real hooks on Windows 11 (`SendInput` as the user: pointer, motion deltas, buttons, wheel, keys, auto-repeat, the hotkey, release) and end to end over loopback with a `--dry-run` client (edge push, hand-over, motion, a key, the wheel, `Ctrl+Alt+Home` back), both from the CLI and with the desktop app starting the server and the daemon. Smooth-scroll steps (quarter and half notches, either way) and the characters keys type on German, French and US-International layouts (AltGr, dead keys) were checked too. Not yet served a second machine, or run against an elevated window (Windows does not deliver those) |
-| Wireless monitor (a Windows client shows a Windows server's screen, as a copy or as one more monitor) | ✅ built; both seen on one Windows 11 machine over loopback (the copy at 30 pictures a second, about 10 ms from the capture until it is drawn, colours within 1 of 255; the extra monitor joins and leaves the desktop, and windows left on it come back); not yet between two machines over Wi-Fi |
+| Wireless monitor (a Windows client shows a Windows server's screen, as a copy or as one more monitor) | ✅ built; both seen on one Windows 11 machine over loopback (the copy at 30 pictures a second, about 10 ms from the capture until it is drawn, colours within 1 of 255; the extra monitor joins and leaves the desktop, and windows left on it come back), and the extra monitor used between two laptops over Wi-Fi. Choosing at the server came after that and has not been tried between two machines yet |
 
 The full plan is in [`docs/PLAN.md`](docs/PLAN.md); the wire protocol is described
 in [`docs/PROTOCOL.md`](docs/PROTOCOL.md).
@@ -164,8 +164,8 @@ opened. See *Daemon and controllers* below.
   *AppIndicator* extension) closing the window quits the app, still not the session.
 * **Alat** (title bar) opens tool windows: *Pengaturan lanjutan* (config file, port,
   switching, sharing), *Tombol khusus* (special keys, below), *Clipboard* (copies of
-  files, below), *Daftar client*, *Monitor nirkabel* and
-  *Driver monitor* (below), *Terminal* (runs the CLI) and *Log*.
+  files, below), *Daftar client*, *Driver monitor* (below), *Terminal* (runs the CLI)
+  and *Log*. A client also has **Monitor nirkabel** (below) in the title bar.
 * Settings are remembered in `gui.toml` next to the identity files.
 * `--start` begins as soon as the app opens: `pnpm -C apps/desktop tauri dev -- -- --start`.
 * `GESERDESK_NO_CAPTURE=1` keeps a server started from the app from capturing this
@@ -306,24 +306,37 @@ on Linux: Windows has no key for them.
 ## Wireless monitor
 
 A client can show the server's screen, so a second computer serves as a monitor. Windows
-on both sides for now. On the client: *Alat > Monitor nirkabel* (*Tools > Wireless
-monitor*), choose, *Tampilkan*:
+on both sides for now.
 
-* **Perluas** (*Extend*): the client becomes one more monitor of the server, the size of
-  its own screen. Move windows there as to any monitor.
-* **Cermin** (*Mirror*): a copy of one of the server's monitors; with several, choose which
-  in the bar at the top.
+1. On the client: *Monitor nirkabel > Mulai* (*Wireless monitor > Start*) in the title bar.
+2. On the server a question comes up. Choose what the client shows:
+   * **Perluas** (*Extend*): the client becomes one more monitor of the server, the size of
+     its own screen, on the side where it stands in the *Monitor* tab. Move windows there as
+     to any monitor. One client at a time.
+   * **Cermin** (*Mirror*): a copy of one of the server's monitors.
+   * **Tolak** (*Refuse*).
 
-The picture fills the screen. **Esc** leaves full screen, **F11** toggles it, and moving the
-mouse brings up a bar with the pictures per second, the delay and *Hentikan* (*Stop*). When the
-connection breaks the client asks again by itself.
+   With *Ingat pilihan ini* (*Remember this choice*) it is not asked again.
+3. While it lasts, a line in the server's main window changes between the two, chooses which
+   monitor to copy when there are several, and stops it. On the client, *Monitor nirkabel >
+   Hentikan* or closing the window stops it.
 
-* **It must be allowed, per client.** On the server, *Alat > Daftar client > Boleh
-  menampilkan layar komputer ini*. Off unless you turn it on, because whoever may do this
-  sees everything on the screen. Turning it off ends the picture at once, and the main
-  window says so for as long as the screen is being shown. In the config it is
-  `share_screen = true` on the `[[screens]]` entry. Only a trusted client that is
-  connected as usual can ask, and never with `--no-tls`.
+The picture fills the client's screen. **Esc** leaves full screen, **F11** toggles it, and
+moving the mouse there brings up a bar with the pictures per second, the delay and *Hentikan*
+(*Stop*). When the connection breaks the client asks again by itself.
+
+* **Mouse or monitor, one at a time.** While a client is a wireless monitor, either way, the
+  mouse and keyboard do not control that computer; other clients are not affected. When it
+  stops, the client is an ordinary screen again, at the same place. The clipboard is shared
+  all along. In *Perluas* the client is part of the server's desktop, so the cursor goes there
+  as to any monitor.
+* **The server decides.** Whoever shows the screen sees everything on it. What each client
+  gets when it asks is in *Alat > Daftar client*: *Tanya dulu* (*Ask first*, unless you change
+  it), *Perluas*, *Cermin* or *Selalu tolak* (*Always refuse*, which also ends a picture at
+  once). In the config it is `share_screen = "extend"`, `"mirror"` or `"never"` on the
+  `[[screens]]` entry, and nothing there means ask. A question nobody answers for two minutes
+  counts as no. Only a trusted client that is connected as usual can ask, and never with
+  `--no-tls`.
 * **Extend needs a driver on the server.** Windows cannot have a monitor with nothing
   plugged in by itself. On the server, *Alat > Driver monitor > Pasang driver* installs one
   (once; Windows asks for an administrator), and *Copot* removes it again. It is the
@@ -332,11 +345,7 @@ connection breaks the client asks again by itself.
   publisher (64-bit Intel and AMD computers). GeserDesk joins its monitor to the desktop
   when a client asks and takes it off when it stops, a few seconds after a connection that
   broke, or at the next start if the server died; none of that needs an administrator.
-  Move it in Windows' own display settings; the place is remembered. Remove the driver
-  before updating the graphics driver and install it again afterwards.
-* **The mouse while extending.** The client is part of the server's desktop then, so the
-  cursor goes there as to any monitor and the keyboard types into the server's windows.
-  Controlling the client itself is paused until it stops; the clipboard is not.
+  Remove the driver before updating the graphics driver and install it again afterwards.
 * **What it costs.** H.264 by the graphics card when it can, by the processor when it
   cannot. The bitrate starts at 8 Mbit/s and follows the network between 1 and 20; on a
   slow one pictures are skipped, never queued. A still screen sends almost nothing.
