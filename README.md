@@ -21,13 +21,13 @@ machine only (see M7 below); it has not yet served a second machine.
 | M4 — X11 capture + hotkey switching | ✅ done |
 | M5 — edge crossing | ✅ done |
 | M6 — full keyboard (HID, modifiers, auto-repeat) | ✅ done on Linux; typing into a Windows client checked with a US layout (capitals, shifted symbols, the keypad, Menu and Scroll Lock needed fixes there); every key of the 104-key English layout registered on a keyboard-test page; other layouts not tried |
-| Multi-monitor detection + layout editor | ✅ done, detection confirmed on Windows (2 monitors, one above the other); a client re-reports its monitors within one 5-second poll when one is unplugged and plugged back (seen on Windows with a real cable); a server does the same for its own monitors (also seen with a real cable: its screen went from 2 monitors to 1 and back, and the router follows); on X11 the capture backend's own idea of the desktop size is still read once, which was not tried |
+| Multi-monitor detection + layout editor | ✅ done, detection confirmed on Windows (2 monitors, one above the other); a client re-reports its monitors within one 5-second poll when one is unplugged and plugged back (seen on Windows with a real cable); a server does the same for its own monitors (also seen with a real cable: its screen went from 2 monitors to 1 and back, and the router follows); on X11 the capture backend reads the desktop size again at every switch (tried in a nested X server that was resized while the server ran) |
 | M8 — TLS 1.3, certificate pinning, trust-on-first-use | ✅ done, confirmed Linux server <-> Windows client |
 | Desktop app (Tauri + React) with tray | ✅ built; on Windows it starts, spawns its daemon detached, attaches over the named pipe and leaves the daemon running when the app dies; the window itself (layout editor, tray, dialogs) is still to be driven on Windows |
 | M9 — clipboard sync (text, HTML, pictures) | ✅ built; the real Windows clipboard checked in both directions through a real client (Unicode, CRLF, 900 KB, no echo, `--no-clipboard`); the real X11 clipboard checked on this desktop (text, HTML, a picture, a file list, a change signal) and the real Windows clipboard too (the same five, including GetClipboardSequenceNumber) |
 | M10 — clipboard files (names/sizes announced at once, bytes pulled on arrival) | ✅ built and unit/component tested (manifest collection, path sanitising, the pull itself, routing a request to whichever machine owns the files, pulling for the server's own screen); Nautilus accepts and offers a file list from `arboard` with no extra code; a small always-on-top window shows a pull's progress and can cancel it (seen running on Windows with made-up reports, since a real pull needs a second machine); the Windows build compiles and passes its tests and the Windows clipboard holds a file list, but it was not yet tried with a real Windows client pulling files, nor pasted into a real Explorer/Nautilus from across the network, nor the cancel button against a real pull |
 | M7 — Windows capture (Windows as the server) | ✅ built: low-level keyboard and mouse hooks, a message pump on a dedicated thread, a transparent window that hides the cursor while grabbed. Tested with real hooks on Windows 11 (`SendInput` as the user: pointer, motion deltas, buttons, wheel, keys, auto-repeat, the hotkey, release) and end to end over loopback with a `--dry-run` client (edge push, hand-over, motion, a key, the wheel, `Ctrl+Alt+Home` back), both from the CLI and with the desktop app starting the server and the daemon. Smooth-scroll steps (quarter and half notches, either way) and the characters keys type on German, French and US-International layouts (AltGr, dead keys) were checked too. Not yet served a second machine, or run against an elevated window (Windows does not deliver those) |
-| Wireless monitor (a Windows client shows a Windows server's screen, as a copy or as one more monitor) | ✅ built; both seen on one Windows 11 machine over loopback (the copy at 30 pictures a second, about 10 ms from the capture until it is drawn, colours within 1 of 255; the extra monitor joins and leaves the desktop, and windows left on it come back), and the extra monitor used between two laptops over Wi-Fi, chosen at the server. *Maksimal* (60 pictures a second) has not been tried over Wi-Fi yet |
+| Wireless monitor (a client shows the server's screen, as a copy or, from a Windows server, as one more monitor) | ✅ built; both seen on one Windows 11 machine over loopback (the copy at 30 pictures a second, about 10 ms from the capture until it is drawn, colours within 1 of 255; the extra monitor joins and leaves the desktop, and windows left on it come back), and the extra monitor used between two laptops over Wi-Fi, chosen at the server. *Maksimal* (60 pictures a second) has not been tried over Wi-Fi yet; on Linux (X11) the copy was seen between two nested X servers over loopback (30 pictures a second, 11 ms), and a Linux client showed a real Windows server's screen over the network (about 60 pictures a second); a Linux server with a Windows client was not tried yet |
 
 The full plan is in [`docs/PLAN.md`](docs/PLAN.md); the wire protocol is described
 in [`docs/PROTOCOL.md`](docs/PROTOCOL.md).
@@ -40,7 +40,8 @@ and the desktop app needs the Tauri system packages:
 
 ```bash
 sudo apt install libxdo-dev libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev \
-    libayatana-appindicator3-dev patchelf
+    libayatana-appindicator3-dev patchelf \
+    libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
 ```
 
 ```bash
@@ -305,8 +306,9 @@ on Linux: Windows has no key for them.
 
 ## Wireless monitor
 
-A client can show the server's screen, so a second computer serves as a monitor. Windows
-on both sides for now.
+A client can show the server's screen, so a second computer serves as a monitor. Windows and
+Linux (X11) can both be the client, and both can be the server; *Perluas* (*Extend*) needs a
+Windows server for now, a Linux server offers *Cermin* (*Mirror*).
 
 1. On the client: *Monitor nirkabel > Mulai* (*Wireless monitor > Start*) in the title bar.
 2. On the server a question comes up. Choose what the client shows:
@@ -406,7 +408,8 @@ those of your profile folder (you, `SYSTEM` and the Administrators). Nobody is t
 crates/geserdesk-proto     message types, postcard codec, length-prefixed framing
 crates/geserdesk-tls       TLS identities, certificate pinning, fingerprints
 crates/geserdesk-platform  input capture: X11 and Windows backends, evdev and scan code->HID key tables
-crates/geserdesk-video     the screen as H.264 (Windows: capture, encoder, the extra monitor and its driver)
+crates/geserdesk-video     the screen as H.264 (Windows: capture, encoder, the extra monitor and its driver;
+                           Linux: X11 capture, GStreamer encoder)
 crates/geserdesk-server    TOML config, layout + switch policy, client hub, router, listener,
                            admin (what a front end reads and changes while it runs)
 crates/geserdesk-client    connection + handshake, the InputSink trait + enigo backend
