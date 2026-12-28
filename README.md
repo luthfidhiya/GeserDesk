@@ -345,7 +345,10 @@ moving the mouse there brings up a bar with the pictures per second, the delay a
   publisher (64-bit Intel and AMD computers). GeserDesk joins its monitor to the desktop
   when a client asks and takes it off when it stops, a few seconds after a connection that
   broke, or at the next start if the server died; none of that needs an administrator.
-  Remove the driver before updating the graphics driver and install it again afterwards.
+  To Windows that monitor is always plugged in, so it may turn it on by itself when you
+  connect a real one; while the server runs, GeserDesk turns it off again within a few
+  seconds, and at its start (only if GeserDesk installed the driver). Remove the driver
+  before updating the graphics driver and install it again afterwards.
 * **Picture quality.** *Kualitas gambar* (*Picture quality*), in the server's line while a
   client watches and in *Alat > Daftar client*, changes at once and holds for every client:
 
