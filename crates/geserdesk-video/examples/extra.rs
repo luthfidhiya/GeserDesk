@@ -2,8 +2,9 @@
 //! Try the extra monitor on this machine: joined to the desktop for a few seconds and
 //! taken off again. Needs the driver (the app installs it).
 //!
-//! `cargo run -p geserdesk-video --example extra -- [width height [x y]]`, with the point
-//! it should be near.
+//! `cargo run -p geserdesk-video --example extra -- [width height [x y]] [leave]`, with the
+//! point it should be near. With `leave` it stays on the desktop and nobody uses it, as when
+//! Windows puts it there; a daemon that runs or starts takes it off.
 
 use std::time::{Duration, Instant};
 
@@ -28,6 +29,9 @@ fn main() {
     match VirtualDisplay::attach(want, &monitors(), near, &memory) {
         Ok(extra) => {
             println!("joined in {:?} at {:?}", began.elapsed(), extra.place());
+            if std::env::args().any(|a| a == "leave") {
+                std::process::exit(0);
+            }
             std::thread::sleep(Duration::from_secs(4));
             println!("during: {:?}", monitors());
         }

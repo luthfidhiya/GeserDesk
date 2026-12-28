@@ -459,6 +459,8 @@ fn detect_local_monitors() -> Option<Vec<Rect>> {
 /// old list: the router (so edges, desk positions and the point input comes back
 /// to follow) and the front end's view of the desk. `detect` returns the monitors
 /// as the OS reports them now, or `None` when it cannot say.
+///
+/// An extra monitor that Windows put on the desktop by itself is taken off first.
 pub(crate) async fn watch_local_monitors(
     hub: Arc<Hub>,
     desk: Option<Arc<DeskState>>,
@@ -466,17 +468,30 @@ pub(crate) async fn watch_local_monitors(
     detect: fn() -> Option<Vec<Rect>>,
     period: Duration,
 ) {
+    // Both talk to the OS; keep them off the async threads.
+    let look = || async { tokio::task::spawn_blocking(detect).await.ok().flatten() };
+    let clear = || async {
+        let hub = Arc::clone(&hub);
+        let task = tokio::task::spawn_blocking(move || hub.video.clear_unused());
+        task.await.unwrap_or(false)
+    };
+    clear().await;
     let mut tick = tokio::time::interval(period);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     tick.tick().await; // the first tick is immediate, and the list was just read
     loop {
         tick.tick().await;
-        // Enumerating monitors talks to the OS; keep it off the async threads.
-        let Some(now) = tokio::task::spawn_blocking(detect).await.ok().flatten() else {
+        let Some(mut now) = look().await else {
             continue;
         };
         if now.is_empty() || now == current {
             continue;
+        }
+        if clear().await {
+            match look().await {
+                Some(m) if !m.is_empty() && m != current => now = m,
+                _ => continue,
+            }
         }
         info!(
             before = current.len(),

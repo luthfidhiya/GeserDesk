@@ -54,7 +54,8 @@ pub async fn run(opts: DaemonOptions, log: LogBuffer) -> anyhow::Result<()> {
         .bind()
         .await
         .context("opening the control channel")?;
-    // One that died while a client was its extra monitor left that monitor behind.
+    // One that died while a client was its extra monitor left that monitor behind, and
+    // Windows may have put it on the desktop by itself.
     let _ = tokio::task::spawn_blocking(geserdesk_server::video::recover_extra_monitor).await;
     let session = Session::new(Handle::current());
     let service = Service::new(

@@ -7,8 +7,11 @@
 //! Its monitor is only joined to the desktop and taken off it again, the way Windows'
 //! own display settings do ("extend" and "disconnect this display").
 //!
-//! Only a monitor of that driver is ever touched. One that was on the desktop before
-//! is used and left there.
+//! Only a monitor of that driver is ever touched. To Windows it is always plugged in, so
+//! when a real one comes or goes Windows may put it on the desktop with the others: a
+//! place for the cursor and for windows that nobody can see. [`take_off_unused`] ends that,
+//! if we installed the driver. One that somebody else did may be there on purpose; it is
+//! used where it is and left there.
 
 use std::path::{Path, PathBuf};
 
@@ -109,6 +112,8 @@ pub struct VirtualDisplay {
     ours: bool,
     #[cfg_attr(not(windows), allow(dead_code))]
     memory: PathBuf,
+    #[cfg(windows)]
+    _in_use: system::InUse,
 }
 
 #[cfg(not(windows))]
@@ -130,6 +135,10 @@ mod system {
 
     pub fn recover(_: &Path) {}
 
+    pub fn take_off_unused() -> bool {
+        false
+    }
+
     impl VirtualDisplay {
         pub fn place(&self) -> Option<Rect> {
             None
@@ -143,19 +152,54 @@ mod system {
     use std::time::Duration;
 
     use tracing::{info, warn};
-    use windows::core::PCWSTR;
-    use windows::Win32::Foundation::{CloseHandle, WAIT_TIMEOUT};
+    use windows::core::{w, PCWSTR};
+    use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_TIMEOUT};
     use windows::Win32::Graphics::Gdi::{
         ChangeDisplaySettingsExW, EnumDisplayDevicesW, EnumDisplaySettingsW, CDS_TYPE, DEVMODEW,
         DISPLAY_DEVICEW, DISP_CHANGE_SUCCESSFUL, DM_DISPLAYFREQUENCY, DM_PELSHEIGHT, DM_PELSWIDTH,
         ENUM_CURRENT_SETTINGS, ENUM_DISPLAY_SETTINGS_MODE,
     };
     use windows::Win32::System::Threading::{
-        OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE,
+        CreateMutexW, OpenMutexW, OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE,
+        SYNCHRONIZATION_SYNCHRONIZE,
     };
 
     use super::*;
     use crate::win::topology;
+
+    /// Says to every program of ours in this Windows session, whichever settings folder it
+    /// has, that the monitor is being used. Windows ends it with the process.
+    pub struct InUse(HANDLE);
+
+    // SAFETY: a handle belongs to the process, not to a thread.
+    unsafe impl Send for InUse {}
+
+    const IN_USE: PCWSTR = w!("Local\\GeserDesk extra monitor");
+
+    impl InUse {
+        fn start() -> Self {
+            // SAFETY: a constant name. Without the handle nobody is told, which is no reason
+            // to go without the monitor.
+            Self(unsafe { CreateMutexW(None, false, IN_USE) }.unwrap_or_default())
+        }
+
+        fn by_anyone() -> bool {
+            // SAFETY: a constant name, and the handle is closed once.
+            unsafe {
+                let there = OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, IN_USE);
+                there.is_ok_and(|h| CloseHandle(h).is_ok())
+            }
+        }
+    }
+
+    impl Drop for InUse {
+        fn drop(&mut self) {
+            if !self.0.is_invalid() {
+                // SAFETY: ours, and closed once.
+                let _ = unsafe { CloseHandle(self.0) };
+            }
+        }
+    }
 
     fn wide(s: &str) -> Vec<u16> {
         s.encode_utf16().chain([0]).collect()
@@ -264,7 +308,9 @@ mod system {
         }
         let mode =
             |device: &str| best_mode(&modes(device), want).unwrap_or((Size::new(1920, 1080), 60));
-        let extra = if let Some(device) = topology::on_the_desktop()? {
+        let here = topology::on_the_desktop()?;
+        let in_use = InUse::start();
+        let extra = if let Some(device) = here.clone().filter(|_| !crate::driver::state().ours) {
             // The person uses it already: it stays when we are done.
             let (size, hz) = mode(&device);
             resize(&device, size, hz)?;
@@ -272,9 +318,17 @@ mod system {
                 device,
                 ours: false,
                 memory: memory.to_path_buf(),
+                _in_use: in_use,
             }
         } else {
-            let at = |size| beside(monitors, size, near);
+            // Where Windows put it does not matter: it is taken from there first.
+            let there = here.and_then(|d| place_of(&d));
+            let others: Vec<Rect> = monitors
+                .iter()
+                .copied()
+                .filter(|m| Some(*m) != there)
+                .collect();
+            let at = |size| beside(&others, size, near);
             // Written before the change, so one that half worked is found again.
             note_holder(memory, std::process::id());
             let device = match topology::join(at, mode) {
@@ -290,6 +344,7 @@ mod system {
                 device,
                 ours: true,
                 memory: memory.to_path_buf(),
+                _in_use: in_use,
             }
         };
         match extra.place() {
@@ -345,7 +400,11 @@ mod system {
 
     pub fn recover(memory: &Path) {
         let pid = holder(memory);
-        if pid == 0 || alive(pid) {
+        if pid == 0 {
+            take_off_unused();
+            return;
+        }
+        if alive(pid) {
             return;
         }
         match topology::take_off(None) {
@@ -357,6 +416,23 @@ mod system {
             }
         }
         note_holder(memory, 0);
+    }
+
+    pub fn take_off_unused() -> bool {
+        if InUse::by_anyone() || !crate::driver::state().ours {
+            return false;
+        }
+        match topology::take_off(None) {
+            Ok(true) => {
+                info!("took off the extra monitor: Windows had put it there and nobody uses it");
+                true
+            }
+            Ok(false) => false,
+            Err(e) => {
+                warn!(error = %e, "could not take off the extra monitor nobody uses");
+                false
+            }
+        }
     }
 
     impl VirtualDisplay {
@@ -384,6 +460,16 @@ mod system {
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        #[test]
+        fn everyone_knows_of_it_while_it_is_used() {
+            // Another program may be using it for real while this runs.
+            let before = InUse::by_anyone();
+            let ours = InUse::start();
+            assert!(InUse::by_anyone());
+            drop(ours);
+            assert_eq!(InUse::by_anyone(), before);
+        }
 
         #[test]
         fn only_the_driver_is_taken_for_it() {
@@ -415,8 +501,14 @@ impl VirtualDisplay {
     }
 }
 
-/// Take off a monitor left on the desktop by a session that died. Does nothing while
-/// the one that put it there still runs.
+/// Take the monitor of the driver we installed off the desktop, where Windows put it by
+/// itself, unless a client is using it. True when it was there.
+pub fn take_off_unused() -> bool {
+    system::take_off_unused()
+}
+
+/// Take off a monitor left on the desktop by a session that died, or by Windows (see
+/// [`take_off_unused`]). Does nothing while the one that put it there still runs.
 pub fn recover(memory: &Path) {
     system::recover(memory);
 }

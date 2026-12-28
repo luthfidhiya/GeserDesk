@@ -22,7 +22,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc as std_mpsc;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
@@ -60,6 +60,8 @@ const GRACE: Duration = Duration::from_secs(6);
 const HANG_UP: Duration = Duration::from_secs(1);
 /// How long a question to the person here stays open.
 const ASK_FOR: Duration = Duration::from_secs(120);
+/// Windows putting the extra monitor back this often in a minute means to: leave it.
+const TAKE_OFF_TRIES: usize = 3;
 /// A monitor that changes (a new resolution) is gone for a moment.
 const REOPEN_TRIES: u32 = 10;
 const REOPEN_EVERY: Duration = Duration::from_millis(400);
@@ -76,6 +78,9 @@ pub trait Screens: Send + Sync {
         size: Size,
         near: Option<Rect>,
     ) -> Result<Box<dyn ExtraMonitor>, VideoError>;
+    /// Take off the driver's monitor that Windows put on the desktop by itself. True when
+    /// it was there.
+    fn take_off_unused(&self) -> bool;
 }
 
 /// The extra monitor, on the desktop until dropped.
@@ -119,10 +124,20 @@ impl Screens for RealScreens {
         let extra = VirtualDisplay::attach(size, &self.monitors(), near, &memory())?;
         Ok(Box::new(extra))
     }
+
+    fn take_off_unused(&self) -> bool {
+        KEEPS_CLEAR.load(Ordering::Relaxed) && virtual_display::take_off_unused()
+    }
 }
 
-/// Take off an extra monitor that a server which died left on the desktop.
+/// This is the program that looks after the desktop, and not a test that runs a server on
+/// somebody's computer.
+static KEEPS_CLEAR: AtomicBool = AtomicBool::new(false);
+
+/// Take off an extra monitor that nobody sees: a server which died left it on the desktop,
+/// or Windows put it there. From now on servers here also do the latter as they run.
 pub fn recover_extra_monitor() {
+    KEEPS_CLEAR.store(true, Ordering::Relaxed);
     virtual_display::recover(&memory());
 }
 
@@ -260,6 +275,8 @@ pub struct VideoDesk {
     visits: Mutex<HashMap<String, Visit>>,
     turns: AtomicU64,
     extra: Mutex<Option<Extra>>,
+    /// When one that nobody used was taken off, in the last minute.
+    taken_off: Mutex<Vec<Instant>>,
     /// Knows where each client stands; there is none in some tests.
     desk: Mutex<Weak<DeskState>>,
     /// The server stopped: no monitor is made any more.
@@ -279,6 +296,7 @@ impl Default for VideoDesk {
             visits: Mutex::default(),
             turns: AtomicU64::new(0),
             extra: Mutex::new(None),
+            taken_off: Mutex::default(),
             desk: Mutex::new(Weak::new()),
             closed: Mutex::new(false),
             changed: watch::channel(0).0,
@@ -451,6 +469,26 @@ impl VideoDesk {
                 extra.shown = false;
             }
         }
+    }
+
+    /// The monitors changed, or the server starts: Windows may have put the extra monitor on
+    /// the desktop with nobody to see it. True when it had. Not for an async thread.
+    pub fn clear_unused(&self) -> bool {
+        let slot = self.extra.lock().unwrap(); // held, so none is made meanwhile
+        if slot.is_some() {
+            return false;
+        }
+        let mut before = self.taken_off.lock().unwrap();
+        before.retain(|t| t.elapsed() < Duration::from_secs(60));
+        if before.len() >= TAKE_OFF_TRIES {
+            warn!("Windows keeps putting the extra monitor on the desktop; leaving it there");
+            return false;
+        }
+        let there = self.screens().take_off_unused();
+        if there {
+            before.push(Instant::now());
+        }
+        there
     }
 
     /// Take the monitor `name` left off the desktop, unless it is back at it.
@@ -1191,6 +1229,8 @@ mod tests {
         keys_asked: Arc<AtomicU32>,
         /// Of the last source opened: pictures and bits a second.
         opened: Mutex<(u32, u32)>,
+        /// Windows has put the extra monitor on the desktop.
+        stray: AtomicBool,
     }
 
     struct FakeSource {
@@ -1266,6 +1306,9 @@ mod tests {
             *self.0.near.lock().unwrap() = near;
             self.0.attached.fetch_add(1, Ordering::SeqCst);
             Ok(Box::new(FakeExtra(Arc::clone(&self.0.detached))))
+        }
+        fn take_off_unused(&self) -> bool {
+            self.0.stray.swap(false, Ordering::SeqCst)
         }
     }
 
@@ -1485,6 +1528,27 @@ mod tests {
         task.await.unwrap().unwrap();
         assert!(!rig.hub.video.is_asking("tv"));
         assert_eq!(rig.fake.attached.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn an_extra_monitor_is_taken_off_only_while_nobody_uses_it() {
+        let rig = Rig::new(Share::Extend);
+        let (video, stray) = (&rig.hub.video, &rig.fake.stray);
+        assert!(!video.clear_unused(), "there is none");
+        let (mut ms, _task) = rig.watch();
+        next(&mut ms).await.unwrap();
+        stray.store(true, Ordering::SeqCst);
+        assert!(!video.clear_unused(), "a client is using it");
+        assert!(stray.load(Ordering::SeqCst));
+        drop(ms);
+        until("the client's own goes", || video.extra().is_none()).await;
+        // Windows insists: it gets its way in the end.
+        for _ in 0..TAKE_OFF_TRIES {
+            stray.store(true, Ordering::SeqCst);
+            assert!(video.clear_unused());
+        }
+        stray.store(true, Ordering::SeqCst);
+        assert!(!video.clear_unused());
     }
 
     #[tokio::test]
