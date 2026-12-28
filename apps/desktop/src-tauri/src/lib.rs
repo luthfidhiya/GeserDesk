@@ -108,6 +108,7 @@ pub fn run() {
             commands::trust::trusted_clients,
             commands::trust::set_screen_disabled,
             commands::trust::set_share,
+            commands::trust::set_quality,
             commands::trust::show_screen,
             commands::driver::display_driver,
             commands::driver::set_display_driver,

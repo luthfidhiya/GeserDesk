@@ -258,6 +258,12 @@ impl Service {
                     .map(|()| Reply::Done)
                     .map_err(|e| e.to_string())
             }
+            Command::SetQuality { quality } => {
+                let desk = self.session.desk().ok_or("server belum berjalan")?;
+                desk.set_quality(quality)
+                    .map(|()| Reply::Done)
+                    .map_err(|e| e.to_string())
+            }
             Command::ShowScreen {
                 name,
                 choice,

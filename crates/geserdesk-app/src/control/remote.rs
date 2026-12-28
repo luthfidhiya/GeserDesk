@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use geserdesk_proto::{Point, Size};
-use geserdesk_server::video::{Choice, Share};
+use geserdesk_server::video::{Choice, Quality, Share};
 use geserdesk_server::DeskSnapshot;
 use tokio::io::{AsyncWriteExt, BufReader};
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
@@ -275,6 +275,10 @@ impl Remote {
             share,
         })
         .await
+    }
+
+    pub async fn set_quality(&self, quality: Quality) -> Result<(), String> {
+        self.done(Command::SetQuality { quality }).await
     }
 
     pub async fn show_screen(

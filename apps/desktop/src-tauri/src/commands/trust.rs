@@ -5,7 +5,7 @@ use geserdesk_app::settings::{
     default_config_path, revoke_trusted, set_disabled_in_config, set_share_in_config,
     trusted_clients as read_trusted, TrustedClient,
 };
-use geserdesk_app::{Choice, Share, TrustPrompt};
+use geserdesk_app::{Choice, Quality, Share, TrustPrompt};
 use tauri::State;
 
 use crate::state::AppState;
@@ -73,6 +73,12 @@ pub async fn show_screen(
         .need_remote()?
         .show_screen(&name, choice, remember)
         .await
+}
+
+/// How good the pictures of a wireless monitor are; needs a running server.
+#[tauri::command]
+pub async fn set_quality(state: State<'_, AppState>, quality: Quality) -> Result<(), String> {
+    state.need_remote()?.set_quality(quality).await
 }
 
 /// The server's config file: the one a running server was started with, else the

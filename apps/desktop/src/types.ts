@@ -123,6 +123,9 @@ export type VideoMode = 'mirror' | 'extend'
 /** What a client gets that asks for the server's screen; `ask` is the person's to choose each time. */
 export type Share = 'ask' | 'never' | VideoMode
 
+/** How good the pictures are, and what they cost: 30, 30 and 60 a second at most. */
+export type Quality = 'saver' | 'balanced' | 'max'
+
 /** What a client shows; for a copy, of which monitor (`null` is the primary one). */
 export interface Choice {
   mode: VideoMode
@@ -178,6 +181,8 @@ export interface DeskSnapshot {
   extra_monitor: ExtraSupport
   /** The extra monitor there is now (also among the local screen's monitors), and whose. */
   extra: { client: string; place: Rect } | null
+  /** How good the pictures of a wireless monitor are. */
+  quality: Quality
 }
 
 /** Where a machine sits on the desk and, when stretched, how big it is there. */

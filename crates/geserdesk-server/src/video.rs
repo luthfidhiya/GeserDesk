@@ -7,7 +7,8 @@
 //!
 //! * at most [`MAX_IN_FLIGHT`] pictures are on their way at once. While they are, the
 //!   screen may change as it likes: the next picture sent is the newest, never a queue;
-//! * the bitrate follows how long pictures take to arrive ([`Rate`]);
+//! * the bitrate follows how long pictures take to arrive ([`Rate`]), up to what the
+//!   person chose ([`Quality`]);
 //! * a screen that stops changing is sent a few more times, so what had to be coarse
 //!   while it moved becomes sharp.
 //!
@@ -44,7 +45,6 @@ use crate::hub::Hub;
 use crate::net::{TlsContext, KEEPALIVE_INTERVAL, KEEPALIVE_MISSES};
 use crate::trust::Verdict;
 
-const FPS: u32 = 30;
 /// Pictures sent and not yet on the client's screen.
 const MAX_IN_FLIGHT: u32 = 3;
 /// A still screen is sent this many more times, this far apart.
@@ -169,6 +169,46 @@ impl From<VideoMode> for Share {
     }
 }
 
+/// How much work and network the pictures may take, for all clients.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Quality {
+    Saver,
+    #[default]
+    Balanced,
+    Max,
+}
+
+/// What a [`Quality`] comes to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Limits {
+    /// Pictures a second, at most.
+    fps: u32,
+    /// Bits a second: to begin with, and at most.
+    start: u32,
+    max: u32,
+}
+
+impl Quality {
+    /// As the config has it.
+    pub const fn word(self) -> &'static str {
+        match self {
+            Quality::Saver => "saver",
+            Quality::Balanced => "balanced",
+            Quality::Max => "max",
+        }
+    }
+
+    const fn limits(self) -> Limits {
+        let (fps, start, max) = match self {
+            Quality::Saver => (30, 4_000_000, 8_000_000),
+            Quality::Balanced => (30, 8_000_000, 20_000_000),
+            Quality::Max => (60, 20_000_000, 50_000_000),
+        };
+        Limits { fps, start, max }
+    }
+}
+
 /// What a client shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Choice {
@@ -216,6 +256,7 @@ struct Visit {
 pub struct VideoDesk {
     screens: Mutex<Arc<dyn Screens>>,
     shares: Mutex<HashMap<String, Share>>,
+    quality: Mutex<Quality>,
     visits: Mutex<HashMap<String, Visit>>,
     turns: AtomicU64,
     extra: Mutex<Option<Extra>>,
@@ -234,6 +275,7 @@ impl Default for VideoDesk {
         Self {
             screens: Mutex::new(Arc::new(RealScreens)),
             shares: Mutex::default(),
+            quality: Mutex::default(),
             visits: Mutex::default(),
             turns: AtomicU64::new(0),
             extra: Mutex::new(None),
@@ -283,6 +325,16 @@ impl VideoDesk {
             .get(name)
             .copied()
             .unwrap_or_default()
+    }
+
+    pub fn quality(&self) -> Quality {
+        *self.quality.lock().unwrap()
+    }
+
+    /// Also for the pictures being sent now.
+    pub fn set_quality(&self, quality: Quality) {
+        *self.quality.lock().unwrap() = quality;
+        self.poke();
     }
 
     fn stage(&self, name: &str) -> Option<Stage> {
@@ -434,19 +486,19 @@ fn refusal_for(e: &VideoError) -> &'static str {
 #[derive(Debug)]
 struct Rate {
     bps: u32,
+    max: u32,
     changed: Instant,
 }
 
 impl Rate {
-    const START: u32 = 8_000_000;
     const MIN: u32 = 1_000_000;
-    const MAX: u32 = 20_000_000;
     const LATE: Duration = Duration::from_millis(140);
     const EASY: Duration = Duration::from_millis(70);
 
-    fn new(now: Instant) -> Self {
+    fn new(limits: Limits, now: Instant) -> Self {
         Self {
-            bps: Self::START,
+            bps: limits.start,
+            max: limits.max,
             changed: now,
         }
     }
@@ -457,7 +509,7 @@ impl Rate {
         let next = if delay > Self::LATE && since > Duration::from_millis(400) {
             (self.bps / 10 * 7).max(Self::MIN)
         } else if delay < Self::EASY && since > Duration::from_secs(2) {
-            (self.bps / 100 * 115).min(Self::MAX)
+            (self.bps / 100 * 115).min(self.max)
         } else {
             return None;
         };
@@ -578,6 +630,7 @@ enum Report {
 struct Wanted {
     choice: Choice,
     max: Size,
+    limits: Limits,
 }
 
 /// The monitor to capture among `monitors`: the one chosen, else the primary (the one
@@ -606,7 +659,7 @@ fn open_source(hub: &Hub, wanted: Wanted, bps: u32) -> Result<Box<dyn VideoSourc
         monitor,
         max: wanted.max,
         bits_per_second: bps,
-        fps: FPS,
+        fps: wanted.limits.fps,
     })
 }
 
@@ -618,7 +671,7 @@ fn capture(
     reports: &mpsc::UnboundedSender<Report>,
 ) {
     let mut credits = MAX_IN_FLIGHT;
-    let mut bps = Rate::START;
+    let mut bps = wanted.limits.start;
     let mut failures = 0;
     loop {
         let mut source = match open_source(hub, wanted, bps) {
@@ -644,6 +697,7 @@ fn capture(
         }
         match pump(
             source.as_mut(),
+            Duration::from_secs(1) / wanted.limits.fps,
             &mut credits,
             &mut bps,
             &mut failures,
@@ -665,16 +719,18 @@ fn capture(
     }
 }
 
-/// Send pictures of an open source. `None` when nobody wants them any more.
+/// Send pictures of an open source, on average no closer together than `gap`. `None` when nobody wants them any more.
 fn pump(
     source: &mut dyn VideoSource,
+    gap: Duration,
     credits: &mut u32,
     bps: &mut u32,
     failures: &mut u32,
     orders: &std_mpsc::Receiver<Order>,
     reports: &mpsc::UnboundedSender<Report>,
 ) -> Option<VideoError> {
-    let gap = Duration::from_secs(1) / FPS;
+    // When the last picture was due rather than when it was made: one that is a little late
+    // does not put off all the ones after it.
     let mut last = Instant::now().checked_sub(gap).unwrap_or_else(Instant::now);
     let mut key = true; // a new source starts with one by itself
     let mut refine = REFINEMENTS;
@@ -740,7 +796,11 @@ fn pump(
             Ok(None) => {}
             Err(e) => return Some(e),
         }
-        last = began;
+        last = if began.duration_since(last) < 2 * gap {
+            last + gap
+        } else {
+            began
+        };
     }
 }
 
@@ -1009,12 +1069,14 @@ where
     S: AsyncRead + AsyncWrite + Unpin,
 {
     let (hub, name) = (Arc::clone(&viewer.hub), viewer.name.clone());
-    info!(%name, ?choice, "sharing the screen");
+    let quality = hub.video.quality();
+    info!(%name, ?choice, ?quality, "sharing the screen");
     let (orders, orders_rx) = std_mpsc::channel();
     let (reports_tx, mut reports) = mpsc::unbounded_channel();
     let wanted = Wanted {
         choice,
         max: viewer.max,
+        limits: quality.limits(),
     };
     let for_thread = Arc::clone(&hub);
     std::thread::Builder::new()
@@ -1023,7 +1085,7 @@ where
 
     let mut on_the_way: VecDeque<(u64, Instant)> = VecDeque::new();
     let mut delay = Duration::ZERO;
-    let mut rate = Rate::new(Instant::now());
+    let mut rate = Rate::new(quality.limits(), Instant::now());
     let mut keepalive = Keepalive::new();
     // What changed while this was being made ready must not be missed.
     changed.mark_changed();
@@ -1056,6 +1118,8 @@ where
                 match hub.video.stage(&name) {
                     Some(Stage::Showing(now)) if now != choice => return Ok(Next::Show(now)),
                     Some(Stage::Refused) => return Ok(Next::Refuse(refusal::STOPPED)),
+                    // The same again, made the new way.
+                    _ if hub.video.quality() != quality => return Ok(Next::Show(choice)),
                     _ => continue,
                 }
             }
@@ -1125,6 +1189,8 @@ mod tests {
         near: Mutex<Option<Rect>>,
         detached: Arc<AtomicU32>,
         keys_asked: Arc<AtomicU32>,
+        /// Of the last source opened: pictures and bits a second.
+        opened: Mutex<(u32, u32)>,
     }
 
     struct FakeSource {
@@ -1181,6 +1247,7 @@ mod tests {
             vec![DESK, EXTRA]
         }
         fn open(&self, s: Settings) -> Result<Box<dyn VideoSource>, VideoError> {
+            *self.0.opened.lock().unwrap() = (s.fps, s.bits_per_second);
             Ok(Box::new(FakeSource {
                 fake: Arc::clone(&self.0),
                 size: Size::new(s.monitor.w, s.monitor.h),
@@ -1421,6 +1488,68 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_quality_can_be_changed_while_it_is_shown() {
+        let rig = Rig::new(Share::Extend);
+        let (mut ms, _task) = rig.watch();
+        for (quality, opened) in [
+            (Quality::Balanced, (30, 8_000_000)),
+            (Quality::Max, (60, 20_000_000)),
+            (Quality::Saver, (30, 4_000_000)),
+        ] {
+            rig.hub.video.set_quality(quality);
+            loop {
+                match next(&mut ms).await {
+                    Some(ServerMsg::VideoFrame { .. }) => {} // of the way it was
+                    Some(ServerMsg::VideoStart { .. }) => break,
+                    other => panic!("{other:?}"),
+                }
+            }
+            assert_eq!(*rig.fake.opened.lock().unwrap(), opened);
+        }
+        assert_eq!(rig.fake.attached.load(Ordering::SeqCst), 1);
+        assert_eq!(rig.fake.detached.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn pictures_come_as_often_as_the_quality_says() {
+        let fake = Arc::new(Fake::default());
+        let mut source = FakeSource {
+            fake: Arc::clone(&fake),
+            size: Size::new(DESK.w, DESK.h),
+            sent: None,
+            key: true,
+        };
+        let (orders, orders_rx) = std_mpsc::channel();
+        let (reports, mut pictures) = mpsc::unbounded_channel();
+        let gap = Duration::from_secs(1) / Quality::Max.limits().fps;
+        let worker = std::thread::spawn(move || {
+            pump(
+                &mut source,
+                gap,
+                &mut 3,
+                &mut 0,
+                &mut 0,
+                &orders_rx,
+                &reports,
+            );
+        });
+        // A screen that never stands still, and a client that answers at once.
+        let (began, mut n) = (Instant::now(), 0);
+        while began.elapsed() < Duration::from_millis(1000) {
+            fake.shown.fetch_add(1, Ordering::SeqCst);
+            while pictures.try_recv().is_ok() {
+                n += 1;
+                orders.send(Order::Credit(1)).unwrap();
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        drop(orders);
+        worker.join().unwrap();
+        // A busy machine may make fewer; never more.
+        assert!((40..=62).contains(&n), "{n} pictures in a second");
+    }
+
+    #[tokio::test]
     async fn what_is_shown_can_be_changed_while_it_is_shown() {
         let rig = Rig::new(Share::Mirror);
         let (mut ms, _task) = rig.watch();
@@ -1610,7 +1739,8 @@ mod tests {
     fn the_rate_falls_quickly_and_climbs_slowly_between_its_limits() {
         let t0 = Instant::now();
         let ms = Duration::from_millis;
-        let mut r = Rate::new(t0);
+        let limits = Quality::Balanced.limits();
+        let mut r = Rate::new(limits, t0);
         assert_eq!(r.arrived(ms(300), t0 + ms(100)), None, "too soon to judge");
         assert_eq!(r.arrived(ms(300), t0 + ms(500)), Some(5_600_000));
         assert_eq!(r.arrived(ms(40), t0 + ms(1500)), None);
@@ -1626,7 +1756,7 @@ mod tests {
             now += ms(2500);
             r.arrived(ms(10), now);
         }
-        assert_eq!(r.bps, Rate::MAX);
+        assert_eq!(r.bps, limits.max);
     }
 
     #[test]

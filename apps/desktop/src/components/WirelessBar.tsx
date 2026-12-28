@@ -1,11 +1,12 @@
 import { useState } from 'react'
 import { Panel } from '@/components/Panel'
+import { QualityRow } from '@/components/ShareScreen'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { useT } from '@/lib/i18n'
 import { errorText, ipc } from '@/lib/ipc'
 import { openDriver } from '@/lib/panels'
-import type { Choice, DeskSnapshot, Screen, VideoMode } from '@/types'
+import type { Choice, DeskSnapshot, Quality, Screen, VideoMode } from '@/types'
 
 /** Why `name` cannot be one more monitor now, or `null` when it can. */
 function useNoExtend(desk: DeskSnapshot, name: string): string | null {
@@ -19,16 +20,18 @@ function useNoExtend(desk: DeskSnapshot, name: string): string | null {
 /** Send a choice to the server; what went wrong, if anything. */
 function useChoose(refresh: () => Promise<void>) {
   const [problem, setProblem] = useState<string | null>(null)
-  const choose = async (name: string, choice: Choice | null, remember: boolean) => {
+  const attempt = async (what: Promise<void>) => {
     try {
-      await ipc.showScreen(name, choice, remember)
+      await what
       setProblem(null)
     } catch (e) {
       setProblem(errorText(e))
     }
     await refresh()
   }
-  return { choose, problem }
+  const choose = (name: string, choice: Choice | null, remember: boolean) => attempt(ipc.showScreen(name, choice, remember))
+  const setQuality = (quality: Quality) => attempt(ipc.setQuality(quality))
+  return { choose, setQuality, problem }
 }
 
 /** A client asks to be a wireless monitor: what should it show? */
@@ -90,7 +93,7 @@ export function ScreenRequest({ desk, screen, refresh, onClose }: { desk: DeskSn
 
 /** One line for each client that is a wireless monitor, or asks to be: what it shows, to change or stop. */
 export function WirelessBar({ desk, refresh, onAnswer }: { desk: DeskSnapshot; refresh: () => Promise<void>; onAnswer: () => void }) {
-  const { choose, problem } = useChoose(refresh)
+  const { choose, setQuality, problem } = useChoose(refresh)
   const those = desk.screens.filter((s) => s.watching || s.asking)
   if (those.length === 0) return null
   return (
@@ -98,6 +101,7 @@ export function WirelessBar({ desk, refresh, onAnswer }: { desk: DeskSnapshot; r
       {those.map((s) => (
         <Line key={s.name} desk={desk} screen={s} choose={(c, remember) => void choose(s.name, c, remember)} onAnswer={onAnswer} />
       ))}
+      {those.some((s) => s.watching) && <QualityRow quality={desk.quality} onChange={(q) => void setQuality(q)} />}
       {problem && <p style={{ color: 'var(--bad)' }}>{problem}</p>}
     </div>
   )

@@ -10,7 +10,7 @@ use std::io;
 use std::path::PathBuf;
 
 use geserdesk_proto::{Point, Rect, Size};
-use geserdesk_server::video::{Choice, Share};
+use geserdesk_server::video::{Choice, Quality, Share};
 use geserdesk_server::DeskSnapshot;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt};
@@ -22,7 +22,7 @@ use crate::trust::TrustPrompt;
 
 /// Bumped when the messages change shape. A daemon outlives the app that
 /// started it, so the two can disagree after an upgrade.
-pub const PROTOCOL: u32 = 9;
+pub const PROTOCOL: u32 = 10;
 
 /// Longest line either side accepts, so a stray peer cannot make us buffer
 /// without end.
@@ -131,6 +131,10 @@ pub enum Command {
     SetShare {
         name: String,
         share: Share,
+    },
+    /// How good the pictures of a wireless monitor are (kept in the server's config).
+    SetQuality {
+        quality: Quality,
     },
     /// Answer a client that asks for the server's screen, or change what one shows;
     /// without a choice: no, or stop.
@@ -317,6 +321,9 @@ mod tests {
             Command::SetShare {
                 name: "a".into(),
                 share: Share::Extend,
+            },
+            Command::SetQuality {
+                quality: Quality::Max,
             },
             Command::ShowScreen {
                 name: "a".into(),

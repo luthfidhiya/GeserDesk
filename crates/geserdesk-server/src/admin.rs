@@ -18,7 +18,7 @@ use tracing::{info, warn};
 use crate::desk::{desk_size, effective_origins, Frame, DEFAULT_SIZE};
 use crate::hub::Hub;
 use crate::layout::{valid_screen_name, Layout};
-use crate::video::{Choice, ExtraSupport, ExtraView, Share};
+use crate::video::{Choice, ExtraSupport, ExtraView, Quality, Share};
 
 /// Largest coordinate accepted, to keep arithmetic far from overflow.
 const MAX_COORD: i32 = 1_000_000;
@@ -101,6 +101,9 @@ pub struct DeskSnapshot {
     /// The one that is there now, which is also among the local screen's monitors.
     #[serde(default)]
     pub extra: Option<ExtraView>,
+    /// How good the pictures of a wireless monitor are.
+    #[serde(default)]
+    pub quality: Quality,
 }
 
 /// Why a change was refused or could not be saved.
@@ -258,6 +261,7 @@ impl DeskState {
             pending,
             extra_monitor: self.hub.video.extra_support(),
             extra: self.hub.video.extra(),
+            quality: self.hub.video.quality(),
         }
     }
 
@@ -446,6 +450,17 @@ impl DeskState {
         }
         self.hub.video.set_share(name, share);
         info!(%name, ?share, "showing this screen");
+        Ok(())
+    }
+
+    /// How good the pictures of a wireless monitor are, from now on and in the config.
+    pub fn set_quality(&self, quality: Quality) -> Result<(), AdminError> {
+        if let Some(path) = &self.config_path {
+            crate::config::write_quality(path, quality)
+                .map_err(|e| AdminError::Save(e.to_string()))?;
+        }
+        self.hub.video.set_quality(quality);
+        info!(?quality, "the wireless monitor");
         Ok(())
     }
 
@@ -1254,6 +1269,10 @@ fingerprint = \"{fp}\"
             Err(AdminError::NotWatching("win".into()))
         );
         assert_eq!(kept(), None);
+
+        st.set_quality(Quality::Max).unwrap();
+        assert_eq!(read_config(&path).wireless_quality, Quality::Max);
+        assert_eq!(st.snapshot().quality, Quality::Max);
     }
 
     #[test]

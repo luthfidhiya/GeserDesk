@@ -24,6 +24,7 @@
 //!
 //! [options]
 //! switch_double_tap_ms = 250
+//! wireless_quality = "max"  # of the wireless monitor: "saver", "balanced" (default) or "max"
 //! ```
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -31,11 +32,12 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
+use toml_edit::{DocumentMut, Item, Table};
 
 use geserdesk_proto::{Point, Size};
 
 use crate::layout::{Layout, LinkError, SwitchPolicy};
-use crate::video::Share;
+use crate::video::{Quality, Share};
 
 /// A parsed and validated configuration.
 #[derive(Debug, Clone)]
@@ -71,6 +73,8 @@ pub struct Config {
     /// What each client gets that asks to show this machine's screen (`share_screen`). One
     /// not listed is asked about each time: it would see everything on the screen.
     pub share_screen: BTreeMap<String, Share>,
+    /// How good its pictures are (`[options] wireless_quality`).
+    pub wireless_quality: Quality,
     pub layout: Layout,
     pub policy: SwitchPolicy,
     pub options: geserdesk_proto::Options,
@@ -243,6 +247,7 @@ impl Config {
             trusted,
             disabled,
             share_screen,
+            wireless_quality: opt.wireless_quality.unwrap_or_default(),
             key_rules: Vec::new(),
             layout,
             policy,
@@ -320,29 +325,10 @@ impl Tuning {
 /// its default is removed, so a hand-written file stays short; everything else in
 /// the file (comments, screens, links) is left as it was.
 pub fn write_tuning(path: &std::path::Path, t: &Tuning) -> anyhow::Result<()> {
-    use toml_edit::{DocumentMut, Item, Table};
-
-    /// Set `key` to `new`, keeping the comment and spacing the old value had.
-    fn put(t: &mut Table, key: &str, mut new: toml_edit::Value) {
-        if let Some(old) = t.get(key).and_then(Item::as_value) {
-            *new.decor_mut() = old.decor().clone();
-        }
-        t[key] = Item::Value(new);
-    }
-
     t.check().map_err(|e| anyhow::anyhow!(e))?;
     let text = std::fs::read_to_string(path)?;
     let mut doc: DocumentMut = text.parse()?;
     let def = Tuning::default();
-
-    fn table<'a>(doc: &'a mut DocumentMut, name: &str) -> anyhow::Result<&'a mut Table> {
-        if !doc.contains_key(name) {
-            doc.insert(name, Item::Table(Table::new()));
-        }
-        doc[name]
-            .as_table_mut()
-            .ok_or_else(|| anyhow::anyhow!("`{name}` in the config is not a table"))
-    }
 
     // The port keeps whatever address was there; with none, it listens everywhere.
     let server = table(&mut doc, "server")?;
@@ -410,7 +396,43 @@ pub fn write_tuning(path: &std::path::Path, t: &Tuning) -> anyhow::Result<()> {
         doc.remove("options");
     }
 
-    // Replace atomically so a crash never leaves a half-written config.
+    replace(path, &doc)
+}
+
+/// Keep how good the wireless monitor's pictures are in the config file.
+pub fn write_quality(path: &std::path::Path, quality: Quality) -> anyhow::Result<()> {
+    let mut doc: DocumentMut = std::fs::read_to_string(path)?.parse()?;
+    let options = table(&mut doc, "options")?;
+    if quality == Quality::default() {
+        options.remove("wireless_quality");
+    } else {
+        put(options, "wireless_quality", quality.word().into());
+    }
+    if options.is_empty() {
+        doc.remove("options");
+    }
+    replace(path, &doc)
+}
+
+/// Set `key` to `new`, keeping the comment and spacing the old value had.
+fn put(t: &mut Table, key: &str, mut new: toml_edit::Value) {
+    if let Some(old) = t.get(key).and_then(Item::as_value) {
+        *new.decor_mut() = old.decor().clone();
+    }
+    t[key] = Item::Value(new);
+}
+
+fn table<'a>(doc: &'a mut DocumentMut, name: &str) -> anyhow::Result<&'a mut Table> {
+    if !doc.contains_key(name) {
+        doc.insert(name, Item::Table(Table::new()));
+    }
+    doc[name]
+        .as_table_mut()
+        .ok_or_else(|| anyhow::anyhow!("`{name}` in the config is not a table"))
+}
+
+/// Write the config file atomically, so a crash never leaves half of one.
+fn replace(path: &std::path::Path, doc: &DocumentMut) -> anyhow::Result<()> {
     let tmp = path.with_extension("toml.tmp");
     std::fs::write(&tmp, doc.to_string())?;
     std::fs::rename(&tmp, path)?;
@@ -518,6 +540,7 @@ struct OptionsSection {
     clipboard_files_max_bytes: Option<u64>,
     screensaver_sync: Option<bool>,
     relative_mouse_moves: Option<bool>,
+    wireless_quality: Option<Quality>,
 }
 
 #[cfg(test)]
@@ -542,6 +565,31 @@ mod tests {
         switch_double_tap_ms = 250
         relative_mouse_moves = false
     "#;
+
+    #[test]
+    fn the_quality_is_kept_beside_the_other_options() {
+        let path = std::env::temp_dir().join(format!("geserdesk-quality-{}", std::process::id()));
+        std::fs::write(&path, SAMPLE).unwrap();
+        let read = || Config::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(read().wireless_quality, Quality::Balanced);
+        for quality in [Quality::Max, Quality::Saver, Quality::Balanced] {
+            write_quality(&path, quality).unwrap();
+            assert_eq!(read().wireless_quality, quality);
+            assert_eq!(read().policy.double_tap_ms, 250);
+        }
+        // The default leaves nothing behind.
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("quality"));
+        std::fs::write(&path, "[[screens]]\nname = \"a\"\n").unwrap();
+        write_quality(&path, Quality::Max).unwrap();
+        assert_eq!(read().wireless_quality, Quality::Max);
+        write_quality(&path, Quality::Balanced).unwrap();
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("options"));
+        let _ = std::fs::remove_file(&path);
+        assert!(Config::parse(
+            "[[screens]]\nname = \"a\"\n[options]\nwireless_quality = \"best\"\n"
+        )
+        .is_err());
+    }
 
     #[test]
     fn parses_sample() {

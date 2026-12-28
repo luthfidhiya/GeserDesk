@@ -17,6 +17,7 @@ import type {
   Mode,
   Point,
   ScreenWord,
+  Quality,
   Settings,
   Share,
   Size,
@@ -70,6 +71,8 @@ export const ipc = {
   setScreenDisabled: (name: string, disabled: boolean) => invoke<void>('set_screen_disabled', { name, disabled }),
   /** What a client gets when it asks to show this server's screen; kept in the config. `never` stops it at once. */
   setShare: (name: string, share: Share) => invoke<void>('set_share', { name, share }),
+  /** How good the pictures of a wireless monitor are; kept in the config, and used at once. */
+  setQuality: (quality: Quality) => invoke<void>('set_quality', { quality }),
   /** Answer a client that asks for this screen, or change what one shows; `null` is no, or stop. */
   showScreen: (name: string, choice: Choice | null, remember: boolean) =>
     invoke<void>('show_screen', { name, choice, remember }),

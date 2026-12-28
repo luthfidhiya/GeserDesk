@@ -335,6 +335,7 @@ pub async fn run_server_shared(
     let hub = Hub::new();
     hub.load_disabled(&config.disabled);
     hub.video.load_shares(config.share_screen.clone());
+    hub.video.set_quality(config.wireless_quality);
     let file_router = FileRouter::new(Arc::clone(&hub));
     let mut background = Vec::new();
     // The same ClipboardSync, if any, is used both to detect this server's own

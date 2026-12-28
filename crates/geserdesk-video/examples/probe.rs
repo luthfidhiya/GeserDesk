@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! How fast this machine captures and encodes its screen.
 //!
-//! `cargo run --release -p geserdesk-video --example probe [seconds] [width height] [file.h264]`
+//! `cargo run --release -p geserdesk-video --example probe [seconds] [width height] [fps Mbit/s] [file.h264]`
 //!
-//! Encodes 30 pictures a second whether or not the screen changes. The pictures go
-//! nowhere unless a file is named.
+//! Encodes that many pictures a second (30 unless said) whether or not the screen changes.
+//! The pictures go nowhere unless a file is named.
 
 use std::io::Write;
 use std::time::{Duration, Instant};
@@ -21,7 +21,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let number = |i: usize, or: i32| args.get(i).and_then(|a| a.parse().ok()).unwrap_or(or);
     let seconds = number(0, 5) as u64;
     let max = Size::new(number(1, 1920), number(2, 1080));
-    let mut file = args.get(3).map(std::fs::File::create).transpose()?;
+    let fps = number(3, 30).max(1) as u32;
+    let megabits = number(4, 12).max(1) as u32;
+    let mut file = args.get(5).map(std::fs::File::create).transpose()?;
 
     let monitor = geserdesk_platform::monitors::monitors()?
         .into_iter()
@@ -31,8 +33,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut source = open(Settings {
         monitor,
         max,
-        bits_per_second: 12_000_000,
-        fps: 30,
+        bits_per_second: megabits * 1_000_000,
+        fps,
     })?;
     println!("open: {:?}, size {:?}", began.elapsed(), source.size());
 
@@ -54,7 +56,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             None => none += 1,
         }
-        due += Duration::from_nanos(1_000_000_000 / 30);
+        due += Duration::from_nanos(1_000_000_000 / u64::from(fps));
         std::thread::sleep(due.saturating_duration_since(Instant::now()));
     }
     let real = began.elapsed().as_secs_f64();

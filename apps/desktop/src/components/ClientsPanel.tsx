@@ -4,10 +4,10 @@ import { Panel } from '@/components/Panel'
 import { PendingApprovals } from '@/components/PendingApprovals'
 import { RevokeButton } from '@/components/ScreenList'
 import { ScreenSwitch } from '@/components/ScreenSwitch'
-import { ShareScreenRow } from '@/components/ShareScreen'
+import { QualityRow, ShareScreenRow } from '@/components/ShareScreen'
 import { Badge } from '@/components/ui/badge'
 import { errorText, ipc } from '@/lib/ipc'
-import type { DeskSnapshot, Pending, Share, TrustedClient } from '@/types'
+import type { DeskSnapshot, Pending, Quality, Share, TrustedClient } from '@/types'
 import { useT } from '@/lib/i18n'
 
 const POLL_MS = 2000
@@ -70,6 +70,15 @@ export function ClientsPanel({ desk, refresh, onTrust, onDismiss, problem: answe
     try {
       await ipc.setShare(name, share)
       await Promise.all([load(), refresh()])
+    } catch (e) {
+      setProblem(`${t('Gagal', 'Failed')}: ${errorText(e)}`)
+    }
+  }
+
+  const setQuality = async (quality: Quality) => {
+    try {
+      await ipc.setQuality(quality)
+      await refresh()
     } catch (e) {
       setProblem(`${t('Gagal', 'Failed')}: ${errorText(e)}`)
     }
@@ -146,6 +155,12 @@ export function ClientsPanel({ desk, refresh, onTrust, onDismiss, problem: answe
           )
         })}
       </div>
+      {desk?.tls && desk.extra_monitor !== 'unsupported' && names.length > 0 && (
+        <div className="space-y-2 border-t pt-3">
+          <p className="text-sm font-semibold">{t('Monitor nirkabel', 'Wireless monitor')}</p>
+          <QualityRow quality={desk.quality} onChange={(q) => void setQuality(q)} />
+        </div>
+      )}
       {names.some((n) => shareOf(n) === 'extend') && <DriverHint />}
       {problem && (
         <p className="text-sm" style={{ color: 'var(--bad)' }}>
