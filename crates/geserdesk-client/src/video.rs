@@ -139,7 +139,9 @@ where
         let msg = tokio::select! {
             order = orders.recv() => {
                 let Some(order) = order else { return Ok(()) };
-                ms.send(&ClientMsg::from(order)).await?;
+                if let Err(e) = ms.send(&ClientMsg::from(order)).await {
+                    return Err(last_word(ms).await.unwrap_or(e.into()));
+                }
                 continue;
             }
             msg = timeout(patience, ms.recv::<ServerMsg>()) => {
@@ -172,7 +174,11 @@ where
                 delay_ms,
                 data,
             }),
-            ServerMsg::KeepAlive => ms.send(&ClientMsg::KeepAlive).await?,
+            ServerMsg::KeepAlive => {
+                if let Err(e) = ms.send(&ClientMsg::KeepAlive).await {
+                    return Err(last_word(ms).await.unwrap_or(e.into()));
+                }
+            }
             ServerMsg::Rejected { reason } => return Err(ConnectError::Rejected(reason)),
             ServerMsg::Incompatible { server_version } => {
                 return Err(ConnectError::Incompatible(server_version))
@@ -180,6 +186,22 @@ where
             _ => {}
         }
     }
+}
+
+/// Why the server hung up, if it said so before nothing could be sent to it any more. Taking
+/// that for a broken connection would ask again for what a person has just stopped.
+async fn last_word<S>(ms: &mut MessageStream<S>) -> Option<ConnectError>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let reading = async {
+        loop {
+            if let ServerMsg::Rejected { reason } = ms.recv().await.ok()? {
+                return Some(ConnectError::Rejected(reason));
+            }
+        }
+    };
+    timeout(Duration::from_secs(1), reading).await.ok()?
 }
 
 /// Whether asking again may work in a moment, with nobody doing anything: the network
@@ -270,6 +292,24 @@ mod tests {
 
         drop(orders); // the window closed
         task.await.unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_refusal_is_read_though_nothing_can_be_sent_any_more() {
+        for keepalive in [true, false] {
+            let (mut server, orders, _events, task) = session();
+            let _ = server.recv::<ClientMsg>().await.unwrap();
+            if keepalive {
+                server.send(&ServerMsg::KeepAlive).await.unwrap();
+            } else {
+                orders.send(Order::Shown(1)).unwrap();
+            }
+            let reason = refusal::STOPPED.into();
+            server.send(&ServerMsg::Rejected { reason }).await.unwrap();
+            drop(server);
+            let e = task.await.unwrap().unwrap_err();
+            assert!(matches!(&e, ConnectError::Rejected(r) if r == refusal::STOPPED));
+        }
     }
 
     #[tokio::test]

@@ -56,6 +56,8 @@ const SEND_TIMEOUT: Duration = Duration::from_secs(10);
 /// back, so the windows on an extra monitor are not thrown about by a moment without
 /// Wi-Fi.
 const GRACE: Duration = Duration::from_secs(6);
+/// How long a client that was refused has to hang up.
+const HANG_UP: Duration = Duration::from_secs(1);
 /// How long a question to the person here stays open.
 const ASK_FOR: Duration = Duration::from_secs(120);
 /// A monitor that changes (a new resolution) is gone for a moment.
@@ -769,6 +771,8 @@ fn refused(
     (!hub.contains(name)).then_some(refusal::NOT_CONNECTED)
 }
 
+/// Tell the client why, and let it be the one to hang up: closing with something from it
+/// unread resets the connection, and the reason is lost with it.
 async fn reject<S>(ms: &mut MessageStream<S>, reason: &str) -> anyhow::Result<()>
 where
     S: AsyncRead + AsyncWrite + Unpin,
@@ -777,6 +781,10 @@ where
         reason: reason.to_string(),
     })
     .await?;
+    let _ = tokio::time::timeout(HANG_UP, async {
+        while ms.recv::<ClientMsg>().await.is_ok() {}
+    })
+    .await;
     Ok(())
 }
 
@@ -868,6 +876,7 @@ where
             Ok(Next::Refuse(why)) => {
                 info!(%name, why, "not sharing the screen (any more)");
                 viewer.broken = why == refusal::NOT_CONNECTED;
+                drop(viewer); // the cursor may go there again, whatever the client does
                 return reject(ms, why).await;
             }
             Ok(Next::Bye) => return Ok(()),
@@ -911,7 +920,12 @@ where
             }
             alive = keepalive.tick() => {
                 alive?;
-                ms.send(&ServerMsg::KeepAlive).await?;
+                match ms.send(&ServerMsg::KeepAlive).await {
+                    Ok(()) => {}
+                    // It gave up just now.
+                    Err(_) if said_goodbye(ms).await => return Ok(Next::Bye),
+                    Err(e) => return Err(e.into()),
+                }
             }
             msg = ms.recv::<ClientMsg>() => match msg {
                 Ok(_) => keepalive.heard(),

@@ -1356,7 +1356,7 @@ mod tests {
                 loop {
                     match ms.recv::<ServerMsg>().await {
                         Ok(ServerMsg::Close(reason)) => break Some(reason),
-                        Ok(ServerMsg::KeepAlive) => ms.send(&ClientMsg::KeepAlive).await.unwrap(),
+                        // Keep-alives too: an answer could meet a connection that is closed.
                         Ok(_) => {}
                         Err(_) => break None,
                     }
