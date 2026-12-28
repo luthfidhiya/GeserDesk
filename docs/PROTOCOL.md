@@ -248,7 +248,9 @@ to the same port with the same certificates, so they never hold up input.
    Unless the config says `"extend"` or `"mirror"`, it sends `VideoAsking` first and waits for
    the person, two minutes at most.
    A stranger here is *not* recorded as pending approval. The conditions are checked again
-   whenever one changes, and `Rejected` may come at any time, ending the session.
+   whenever one changes, and `Rejected` may come at any time, ending the session: the client
+   hangs up, so that nothing of its own still on the way resets the connection and takes the
+   reason with it. A client whose sending fails reads on for a `Rejected` first.
    When the person changes what is shown, another `VideoStart` comes on the same connection.
 3. `VideoFrame`s follow, `seq` counting from 1. The client answers each with `VideoAck`
    once it is drawn (or skipped); an ack covers every earlier picture too. The server keeps
