@@ -44,7 +44,13 @@
       "deb": {
         "depends": [
           "libxdo3",
-          "libayatana-appindicator3-1"
+          "libayatana-appindicator3-1",
+          "gstreamer1.0-plugins-base",
+          "gstreamer1.0-plugins-ugly",
+          "gstreamer1.0-libav"
+        ],
+        "recommends": [
+          "gstreamer1.0-vaapi"
         ],
         "files": {
           "/usr/bin/geserdesk": "../../../target/release/geserdesk"

@@ -143,7 +143,7 @@ export function ClientsPanel({ desk, refresh, onTrust, onDismiss, problem: answe
                     : t('Tidak terhubung', 'Not connected')}
               </p>
               {/* Without a certificate there is nobody to allow: the server refuses it then. */}
-              {fp && desk?.tls !== false && desk?.extra_monitor !== 'unsupported' && (
+              {fp && desk?.tls !== false && desk?.shows_screen && (
                 <ShareScreenRow
                   name={name}
                   share={shareOf(name)}
@@ -155,7 +155,7 @@ export function ClientsPanel({ desk, refresh, onTrust, onDismiss, problem: answe
           )
         })}
       </div>
-      {desk?.tls && desk.extra_monitor !== 'unsupported' && names.length > 0 && (
+      {desk?.tls && desk.shows_screen && names.length > 0 && (
         <div className="space-y-2 border-t pt-3">
           <p className="text-sm font-semibold">{t('Monitor nirkabel', 'Wireless monitor')}</p>
           <QualityRow quality={desk.quality} onChange={(q) => void setQuality(q)} />

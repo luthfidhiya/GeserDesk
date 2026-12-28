@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 authors.workspace = true
-description = "Screen capture and H.264 encoding for GeserDesk's wireless monitor (Windows)"
+description = "Screen capture and H.264 encoding for GeserDesk's wireless monitor (Windows, Linux/X11)"
 
 [dependencies]
 geserdesk-proto.workspace = true
@@ -43,6 +43,14 @@ windows = { version = "0.62", features = [
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gstreamer = "0.25"
+gstreamer-app = "0.25"
+gstreamer-video = "0.25"
+memmap2 = "0.9"
+rustix = { version = "1", features = ["event", "fs"] }
+x11rb = { version = "0.13", features = ["damage", "randr", "shm", "xfixes"] }
 
 [dev-dependencies]
 geserdesk-platform.workspace = true

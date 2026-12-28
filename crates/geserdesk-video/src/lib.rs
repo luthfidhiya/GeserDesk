@@ -6,14 +6,17 @@
 //! the server's video session runs that thread and decides when a picture is worth
 //! encoding. Nothing here knows about the network.
 //!
-//! Windows only for now: Windows Graphics Capture, the GPU's video processor for
-//! scaling and colour, and Media Foundation for the encoder. Elsewhere [`open`]
-//! says so.
+//! On Windows: Windows Graphics Capture, the GPU's video processor for scaling and
+//! colour, and Media Foundation for the encoder. On Linux: X11 (shared memory, and the
+//! DAMAGE extension to know when something changed) and GStreamer. Elsewhere [`open`]
+//! says there is none.
 
 use std::time::Duration;
 
 use geserdesk_proto::{Rect, Size};
 
+#[cfg(target_os = "linux")]
+mod linux;
 #[cfg(windows)]
 mod win;
 
@@ -29,7 +32,14 @@ pub enum VideoError {
     NoDriver,
     #[error("no such monitor")]
     NoMonitor,
-    #[error("no H.264 encoder works here (Windows N editions need the Media Feature Pack)")]
+    #[cfg_attr(
+        windows,
+        error("no H.264 encoder works here (Windows N editions need the Media Feature Pack)")
+    )]
+    #[cfg_attr(
+        not(windows),
+        error("no H.264 encoder works here (install gstreamer1.0-plugins-ugly)")
+    )]
     NoEncoder,
     /// The monitor went away or changed; open it again.
     #[error("the captured monitor is gone")]
@@ -85,14 +95,20 @@ pub fn open(settings: Settings) -> Result<Box<dyn VideoSource>, VideoError> {
 }
 
 /// Start capturing. Call it on the thread that will use the source.
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+pub fn open(settings: Settings) -> Result<Box<dyn VideoSource>, VideoError> {
+    Ok(Box::new(linux::Source::open(settings)?))
+}
+
+/// Start capturing. Call it on the thread that will use the source.
+#[cfg(not(any(windows, target_os = "linux")))]
 pub fn open(_settings: Settings) -> Result<Box<dyn VideoSource>, VideoError> {
     Err(VideoError::Unsupported)
 }
 
 /// Whether [`open`] can work on this system at all.
 pub const fn supported() -> bool {
-    cfg!(windows)
+    cfg!(any(windows, target_os = "linux"))
 }
 
 /// `from` scaled down to fit `max` with its shape kept, both sides even (H.264 stores

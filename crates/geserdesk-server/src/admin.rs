@@ -95,6 +95,9 @@ pub struct DeskSnapshot {
     pub tls: bool,
     pub server_fingerprint: Option<String>,
     pub pending: Vec<PendingView>,
+    /// Whether this system can show its screen on a client at all.
+    #[serde(default)]
+    pub shows_screen: bool,
     /// Whether a client can be an extra monitor of this server.
     #[serde(default)]
     pub extra_monitor: ExtraSupport,
@@ -259,6 +262,7 @@ impl DeskState {
             tls: self.tls.is_some(),
             server_fingerprint: self.tls.as_ref().map(|t| t.fingerprint.to_string()),
             pending,
+            shows_screen: geserdesk_video::supported(),
             extra_monitor: self.hub.video.extra_support(),
             extra: self.hub.video.extra(),
             quality: self.hub.video.quality(),

@@ -178,6 +178,8 @@ export interface DeskSnapshot {
   tls: boolean
   server_fingerprint: string | null
   pending: Pending[]
+  /** Whether this system can show its screen on a client at all. */
+  shows_screen: boolean
   extra_monitor: ExtraSupport
   /** The extra monitor there is now (also among the local screen's monitors), and whose. */
   extra: { client: string; place: Rect } | null

@@ -11,6 +11,7 @@ import type { Choice, DeskSnapshot, Quality, Screen, VideoMode } from '@/types'
 /** Why `name` cannot be one more monitor now, or `null` when it can. */
 function useNoExtend(desk: DeskSnapshot, name: string): string | null {
   const t = useT()
+  if (desk.extra_monitor === 'unsupported') return t('Perluas belum tersedia di Linux.', 'Extend is not available on Linux yet.')
   if (desk.extra_monitor !== 'ready') return t('Perluas perlu driver monitor.', 'Extend needs the monitor driver.')
   const other = desk.screens.find((s) => s.name !== name && s.watching?.mode === 'extend')
   if (other) return t(`${other.name} sudah jadi monitor tambahan.`, `${other.name} is the extra monitor already.`)
