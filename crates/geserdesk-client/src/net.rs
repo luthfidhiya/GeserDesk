@@ -5,6 +5,9 @@
 //! is switched off. The client *pins* the server's certificate fingerprint; on
 //! first contact it asks (via [`ServerTrust`]) before sending anything.
 
+use std::future::Future;
+use std::io;
+use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -259,7 +262,8 @@ impl Default for ReconnectPolicy {
     fn default() -> Self {
         Self {
             initial: Duration::from_secs(1),
-            max: Duration::from_secs(10),
+            // A server is often started after its clients; they should not be long behind.
+            max: Duration::from_secs(3),
             stable_after: Duration::from_secs(10),
         }
     }
@@ -276,6 +280,35 @@ impl ConnectError {
                 | ConnectError::ServerChanged { .. }
                 | ConnectError::ServerNotTrusted(_)
         )
+    }
+}
+
+/// Says a failure once, and again only every [`SAY_AGAIN`] while it stays the same: a server
+/// that is off all night would otherwise fill the log.
+#[derive(Default)]
+struct Failures {
+    /// What was said last, when, and how often it has happened since.
+    last: Option<(String, tokio::time::Instant, u32)>,
+}
+
+const SAY_AGAIN: Duration = Duration::from_secs(600);
+
+impl Failures {
+    /// `why` happened. What to say, if anything.
+    fn happened(&mut self, why: &str) -> Option<String> {
+        let now = tokio::time::Instant::now();
+        let say = match &mut self.last {
+            Some((last, said, times)) if last == why => {
+                *times += 1;
+                if now.duration_since(*said) < SAY_AGAIN {
+                    return None;
+                }
+                format!("{why} ({times} times more)")
+            }
+            _ => why.to_string(),
+        };
+        self.last = Some((why.to_string(), now, 0));
+        Some(say)
     }
 }
 
@@ -306,9 +339,15 @@ pub async fn connect_with_status(
 ) -> ConnectError {
     let mut config = config.clone();
     let mut delay = policy.initial;
+    let mut failures = Failures::default();
     loop {
         let started = tokio::time::Instant::now();
-        match connect_observed(&config, &mut sink, on_status).await {
+        let ended = connect_observed(&config, &mut sink, on_status).await;
+        if started.elapsed() >= policy.stable_after {
+            delay = policy.initial;
+            failures = Failures::default();
+        }
+        match ended {
             Ok(()) => {
                 info!("disconnected from the server");
                 on_status(ClientStatus::Retrying(
@@ -320,7 +359,10 @@ pub async fn connect_with_status(
                 return e;
             }
             Err(e) => {
-                warn!("connection failed: {e}");
+                if let Some(why) = failures.happened(&e.to_string()) {
+                    warn!("connection failed: {why}");
+                    info!("trying again until it works");
+                }
                 on_status(match &e {
                     ConnectError::Rejected(reason)
                         if reason.contains("approval")
@@ -335,10 +377,6 @@ pub async fn connect_with_status(
         // Whatever the server had us holding is no longer being driven.
         sink.leave();
 
-        if started.elapsed() >= policy.stable_after {
-            delay = policy.initial;
-        }
-        info!(retry_in_ms = delay.as_millis() as u64, "reconnecting");
         tokio::time::sleep(delay).await;
         delay = delay.saturating_mul(2).min(policy.max);
 
@@ -358,16 +396,43 @@ pub async fn connect(config: &ClientConfig, sink: impl InputSink) -> Result<(), 
     connect_observed(config, sink, &|_| {}).await
 }
 
+/// How long one address may take to answer. A computer that is there answers in
+/// milliseconds; one that is off, or whose firewall says nothing for a server that is not
+/// running, never does. Left to itself the system waits for minutes (Linux) and asks ever
+/// more rarely, so a server started meanwhile would go unnoticed.
+const ANSWER: Duration = Duration::from_secs(3);
+
 /// Reach `server` (`host:port`).
 pub(crate) async fn open_tcp(server: &str) -> Result<TcpStream, ConnectError> {
-    let stream = TcpStream::connect(server)
+    let failed = |source| ConnectError::Connect {
+        server: server.to_string(),
+        source,
+    };
+    let addrs = tokio::net::lookup_host(server).await.map_err(failed)?;
+    let stream = first_to_answer(addrs, TcpStream::connect)
         .await
-        .map_err(|source| ConnectError::Connect {
-            server: server.to_string(),
-            source,
-        })?;
+        .map_err(failed)?;
     let _ = stream.set_nodelay(true);
     Ok(stream)
+}
+
+/// Try the addresses one after another, each for as long as [`ANSWER`].
+async fn first_to_answer<T, F>(
+    addrs: impl IntoIterator<Item = SocketAddr>,
+    connect: impl Fn(SocketAddr) -> F,
+) -> io::Result<T>
+where
+    F: Future<Output = io::Result<T>>,
+{
+    let mut last = io::Error::new(io::ErrorKind::NotFound, "the name has no address");
+    for addr in addrs {
+        match tokio::time::timeout(ANSWER, connect(addr)).await {
+            Ok(Ok(there)) => return Ok(there),
+            Ok(Err(e)) => last = e,
+            Err(_) => last = io::Error::new(io::ErrorKind::TimedOut, "no answer"),
+        }
+    }
+    Err(last)
 }
 
 /// The TLS handshake with `server`, which must present `pinned` when there is one.
@@ -1385,6 +1450,39 @@ mod tests {
             .await
             .is_err());
         assert!(sink.leaves >= 3);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_address_that_never_answers_is_not_waited_for() {
+        let addr = |n: u8| SocketAddr::from(([192, 0, 2, n], 24810));
+        let silent = |a: SocketAddr| async move {
+            if a == addr(1) {
+                std::future::pending::<()>().await;
+            }
+            Ok(a)
+        };
+        let began = tokio::time::Instant::now();
+        let e = first_to_answer([addr(1)], silent).await.unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::TimedOut);
+        assert_eq!(began.elapsed().as_secs(), ANSWER.as_secs());
+        // The next one gets its turn.
+        let there = first_to_answer([addr(1), addr(2)], silent).await;
+        assert_eq!(there.unwrap(), addr(2));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_same_failure_is_not_said_over_and_over() {
+        let mut f = Failures::default();
+        assert_eq!(f.happened("no answer").as_deref(), Some("no answer"));
+        for _ in 0..99 {
+            tokio::time::advance(Duration::from_secs(6)).await;
+            assert_eq!(f.happened("no answer"), None);
+        }
+        tokio::time::advance(Duration::from_secs(6)).await;
+        let again = f.happened("no answer");
+        assert_eq!(again.as_deref(), Some("no answer (100 times more)"));
+        assert_eq!(f.happened("refused").as_deref(), Some("refused"));
+        assert_eq!(f.happened("no answer").as_deref(), Some("no answer"));
     }
 
     #[tokio::test]
