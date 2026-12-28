@@ -15,7 +15,7 @@
 //!   classic software-KVM technique; the ordering subtleties around the warp
 //!   are explained at [`Capture::on_motion`].
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
@@ -134,6 +134,9 @@ struct Capture {
     warped_at: Instant,
     /// Keys currently held (X keycode -> repeat count), for auto-repeat.
     pressed: HashMap<u8, u16>,
+    /// Keys that were already held when the grab started. Their repeats are not
+    /// a press on the other screen, nor is their release one there.
+    held_before: HashSet<u8>,
     last_local: Option<Point>,
 }
 
@@ -212,6 +215,7 @@ impl Capture {
             expecting_center: false,
             warped_at: Instant::now(),
             pressed: HashMap::new(),
+            held_before: HashSet::new(),
             last_local: None,
         })
     }
@@ -338,9 +342,12 @@ impl Capture {
                 GrabMode::ASYNC,
                 GrabMode::ASYNC,
             )
-            .map_err(|e| e.to_string())?
-            .reply()
             .map_err(|e| e.to_string())?;
+        // Asked in the same breath as the grab: a key that goes down later is the
+        // other screen's, and must not be taken for one held before.
+        let held = self.conn.query_keymap().map_err(|e| e.to_string())?;
+        let kb = kb.reply().map_err(|e| e.to_string())?;
+        let held = held.reply().map(|r| held_keys(&r.keys)).unwrap_or_default();
         if kb.status != GrabStatus::SUCCESS {
             let _ = self.conn.ungrab_pointer(CURRENT_TIME);
             let _ = self.conn.flush();
@@ -357,27 +364,51 @@ impl Capture {
             .and_then(|c| c.reply().ok())
             .map(|p| Point::new(i32::from(p.root_x), i32::from(p.root_y)))
             .unwrap_or(self.center);
+        self.refresh_bounds();
         self.center = self.park_point(self.last);
         self.warp_to_center();
         self.grabbed = true;
         self.pressed.clear();
+        self.held_before = held;
         info!("grabbed pointer and keyboard");
         Ok(())
     }
 
     fn release(&mut self, warp_to: Option<Point>) {
-        let _ = self.conn.ungrab_keyboard(CURRENT_TIME);
-        let _ = self.conn.ungrab_pointer(CURRENT_TIME);
+        // Sent back while the blank cursor is still on, so it is never seen in
+        // the middle of the screen it was parked on.
         if let Some(p) = warp_to {
+            self.refresh_bounds();
             self.warp(p);
             self.last_local = Some(p);
         }
+        let _ = self.conn.ungrab_keyboard(CURRENT_TIME);
+        let _ = self.conn.ungrab_pointer(CURRENT_TIME);
         let _ = self.conn.flush();
         self.grabbed = false;
         self.pressed.clear();
+        self.held_before.clear();
         // If the chord is still held, do not read it as a fresh press.
         self.hotkey_down = true;
         debug!("released pointer and keyboard");
+    }
+
+    /// Read the root window's size again: it follows the monitors (a resolution
+    /// changed, a monitor plugged in or woken), and a warp is kept inside it.
+    fn refresh_bounds(&mut self) {
+        let Some(g) = self
+            .conn
+            .get_geometry(self.root)
+            .ok()
+            .and_then(|c| c.reply().ok())
+        else {
+            return;
+        };
+        let bounds = Rect::new(0, 0, i32::from(g.width), i32::from(g.height));
+        if bounds != self.bounds {
+            info!(from = ?self.bounds, to = ?bounds, "the screen changed size");
+            self.bounds = bounds;
+        }
     }
 
     /// Send the pointer to `center`; the events queued until it arrives predate it.
@@ -532,7 +563,7 @@ impl Capture {
             // Swallow both edges of the hotkey; report only the press.
             return !down || self.emit(CaptureEvent::Hotkey);
         }
-        if !self.grabbed {
+        if !self.grabbed || began_before(&mut self.held_before, keycode, down) {
             return true;
         }
 
@@ -571,6 +602,23 @@ impl Capture {
             mods: mods_from_state(state),
             action,
         }))
+    }
+}
+
+/// The keycodes that are down in a `QueryKeymap` bitmap.
+fn held_keys(bitmap: &[u8; 32]) -> HashSet<u8> {
+    (0..=u8::MAX)
+        .filter(|&k| bitmap[usize::from(k / 8)] & (1 << (k % 8)) != 0)
+        .collect()
+}
+
+/// Does this event belong to a press from before the grab? Its release ends that,
+/// so the next press of the same key is the other screen's.
+fn began_before(held: &mut HashSet<u8>, keycode: u8, down: bool) -> bool {
+    if down {
+        held.contains(&keycode)
+    } else {
+        held.remove(&keycode)
     }
 }
 
@@ -756,6 +804,25 @@ mod tests {
         assert!(!hk.is_down(&bitmap(&[37, 96]))); // no Alt
         assert!(!hk.is_down(&bitmap(&[64, 96]))); // no Ctrl
         assert!(!hk.is_down(&bitmap(&[37, 64]))); // no Home
+    }
+
+    #[test]
+    fn a_key_held_when_the_grab_starts_stays_the_desktops() {
+        // Keycode 50 (Shift) and 255, the last bit, are down; 38 is not.
+        let mut bitmap = [0u8; 32];
+        bitmap[50 / 8] |= 1 << (50 % 8);
+        bitmap[31] |= 0x80;
+        let mut held = held_keys(&bitmap);
+        assert_eq!(held, HashSet::from([50, 255]));
+
+        assert!(!began_before(&mut held, 38, true));
+        assert!(!began_before(&mut held, 38, false));
+        // Its repeats and its release go nowhere; the next press is a new one.
+        assert!(began_before(&mut held, 50, true));
+        assert!(began_before(&mut held, 50, true));
+        assert!(began_before(&mut held, 50, false));
+        assert!(!began_before(&mut held, 50, true));
+        assert!(!began_before(&mut held, 50, false));
     }
 
     #[test]
