@@ -845,3 +845,10 @@ Raised by use: a client named `akhyar-utc` was refused 42 times with `UnknownScr
 - **Only the real daemon does this**, not a server that a test runs on somebody's computer.
 - **Not covered:** while GeserDesk is not running nothing takes it off; Windows keeps the arrangement it was last given for the same set of monitors. Turning the driver off between uses would need an administrator each time.
 - **Verified** on the machine it happened on, with its two real monitors: the driver's monitor put on the desktop and left there (`--example extra -- 1280 720 1920 0 leave`) was gone when the daemon started, and gone again within 8 s when it was put there while the server ran; the real ones stayed where they were. 433 Rust tests. Not tried: plugging a real monitor in while the server runs, so that Windows does it by itself.
+
+### Session 33: a client is back soon after its server
+
+- **What was seen.** The user leaves the clients running and only switches the server off and on. A client was then sometimes back at once and sometimes after two minutes. The Linux client's log had one attempt every 2 min 14 s, each ending in *Connection timed out*: Windows' firewall says nothing for a port nobody listens on, and Linux keeps asking for that long, ever more rarely. A server that started meanwhile went unnoticed until the attempt ended; the next one connected at once.
+- **Now** an address gets 3 s to answer (each address of a name its own), and the wait between attempts grows to 3 s instead of 10. That makes about 6 s at most. The wireless monitor's connection is opened the same way.
+- **The log** says a failure once, and again every ten minutes with how often it happened, since a server that is off all night would now fill it. The line before every attempt (`reconnecting`) is gone.
+- **Verified** with the CLI on Windows: an address that never answers is given up after 3 s and named once in the log; a client that was already waiting was connected 0.1 s after the server listened. Tests with a clock of their own for both. 435 Rust tests. Not tried: the Linux client against the real server.
