@@ -1,5 +1,6 @@
 // Pictures of the server's screen: read from the shell, decoded, and drawn.
 
+import { inOrder } from '@/lib/sps'
 import type { Size } from '@/types'
 
 export interface Picture {
@@ -101,7 +102,7 @@ export class Player {
     }
     try {
       // The picture's number travels as its time, and comes back on what is decoded from it.
-      this.decoder.decode(new EncodedVideoChunk({ type: p.key ? 'key' : 'delta', timestamp: p.seq, data: p.data }))
+      this.decoder.decode(new EncodedVideoChunk({ type: p.key ? 'key' : 'delta', timestamp: p.seq, data: p.key ? inOrder(p.data) : p.data }))
     } catch (e) {
       this.lost(e)
       this.events.shown(p.seq)
